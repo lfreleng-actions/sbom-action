@@ -3459,9 +3459,13 @@ runs:
               # would otherwise replace the module '-m' names, ahead of
               # the scrub. -I also ignores PYTHON* variables and the
               # user site directory.
+              # --prefer-binary: the tools' own dependencies never reach
+              # the SBOM, so an older release with a wheel serves as
+              # well as a newer source-only one, which would need C
+              # headers the runner may lack to build.
               if ! "${PYTHON_CMD}" -I -m venv "${cdx}" || \
                 ! "${cdx}/bin/python" -I -m pip install --quiet \
-                --disable-pip-version-check \
+                --disable-pip-version-check --prefer-binary \
                 "cyclonedx-bom==${CYCLONEDX_PY_VERSION}"; then
                 backend_failure="could not install cyclonedx-bom"
                 backend_failure+=" ${CYCLONEDX_PY_VERSION}"
@@ -3475,7 +3479,8 @@ runs:
               esac
               if ! "${PYTHON_CMD}" -I -m venv "${tools}" || \
                 ! "${tools}/bin/python" -I -m pip install --quiet \
-                --disable-pip-version-check --upgrade "$@"; then
+                --disable-pip-version-check --prefer-binary \
+                --upgrade "$@"; then
                 backend_failure="could not install ${DEPENDENCY_MANAGER}"
                 return 1
               fi

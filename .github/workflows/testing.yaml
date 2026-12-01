@@ -3910,7 +3910,8 @@ jobs:
           echo "Python $("${PYTHON_CMD}" --version), cyclonedx-bom ${version}"
           "${PYTHON_CMD}" -I -m venv "${RUNNER_TEMP}/helpers"
           "${RUNNER_TEMP}/helpers/bin/python" -I -m pip install --quiet \
-            --disable-pip-version-check "cyclonedx-bom==${version}"
+            --disable-pip-version-check --prefer-binary \
+            "cyclonedx-bom==${version}"
           "${RUNNER_TEMP}/helpers/bin/python" -E -s -m unittest discover \
             -s tests/python -t . -v
 
