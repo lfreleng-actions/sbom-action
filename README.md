@@ -1076,7 +1076,12 @@ the same graph and serial number.
 **Environment.** Three virtual environments under `RUNNER_TEMP` keep
 the parts apart: one for the package manager and an up-to-date pip, one
 for `cyclonedx-bom`, and one for the project's dependencies, created
-without pip so that it holds those and nothing else. Every module the
+without pip so that it holds those and nothing else. The first two
+install with `pip --prefer-binary`: their contents never reach the
+SBOM, so pip takes the newest release with a wheel for the job's
+Python over a newer release published as source alone, which would
+need C headers to build. The project's own install follows its
+manager and lock file unchanged. Every module the
 action runs with `python -m` runs isolated (`python -I`), so a
 checkout carrying `venv.py` or `pip.py` cannot replace the module it
 names; the action's own helpers run as a package from the action's
