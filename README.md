@@ -1084,8 +1084,10 @@ need C headers to build. The project's own install follows its
 manager and lock file unchanged. Every module the
 action runs with `python -m` runs isolated (`python -I`), so a
 checkout carrying `venv.py` or `pip.py` cannot replace the module it
-names; the action's own helpers run as a package from the action's
-directory (`python -E -s -m`), which keeps the checkout off the path.
+names; the action's own helpers run by path through an isolated
+entry point (`python -I scripts/run_python_backend.py`), which puts
+the action's own directory on the module path in place of the
+checkout.
 Every command touching
 the environment runs without
 `PYTHONPATH` or `PYTHONHOME`, either of which would add whatever they

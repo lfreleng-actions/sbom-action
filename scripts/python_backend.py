@@ -3,9 +3,10 @@
 
 """Prepare and finish the python backend's SBOM.
 
-The action runs this with cyclonedx-bom's interpreter, as
-'python -E -s -m scripts.python_backend' from its own directory, which
-leaves PYTHON* variables and the user site out. Three subcommands:
+The action runs this with cyclonedx-bom's interpreter, through
+run_python_backend.py by path under 'python -I', which leaves the
+working directory, PYTHON* variables and the user site out. Three
+subcommands:
 
   inspect <pyproject.toml> <dependencies-out>
       Before installing. Reports project (true when a PEP 621 [project]

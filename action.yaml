@@ -2287,12 +2287,11 @@ runs:
           merge)
             # Run on setup-python's interpreter rather than whichever
             # python3 the caller's PATH names, as a module from the
-            # action's own directory, the way the python backend runs
-            # its helpers: -E and -s keep PYTHON* variables and user
-            # site-packages out, so nothing in the workspace can shadow
-            # the script's imports. Scrubbed as the backends are; git
-            # runs inside the checkout through -C. The script prints its
-            # own ::error:: on failure.
+            # action's own directory: -E and -s keep PYTHON* variables
+            # and user site-packages out, so nothing in the workspace
+            # can shadow the script's imports. Scrubbed as the backends
+            # are; git runs inside the checkout through -C. The script
+            # prints its own ::error:: on failure.
             merge_report=""
             if [ -z "${PYTHON_CMD}" ] || [ ! -x "${PYTHON_CMD}" ]; then
               backend_failure="setup-python provided no interpreter"
@@ -3509,16 +3508,16 @@ runs:
               # the checkout. Its output is captured whole before being
               # parsed, so a reader that fails returns non-zero here
               # instead of leaving the defaults standing.
-              # The action's scripts run as a package, from the action's
-              # own directory: 'python -E -s -m scripts.python_backend'.
-              # '-m' puts the working directory first on the path, which
-              # is why that directory is the action's and never the
-              # checkout's; -E and -s leave PYTHON* variables and the
-              # user site out.
+              # The backend runs by path, isolated:
+              # 'python -I scripts/run_python_backend.py'. -I leaves the
+              # working directory, PYTHON* variables and the user site
+              # out of the module path; the entry point puts the
+              # action's own directory there instead, so the 'scripts'
+              # package imports from the action and never from the
+              # checkout.
               backend_helper() {
-                (cd -- "${GITHUB_ACTION_PATH}" && \
-                  exec "${cdx}/bin/python" -E -s -m scripts.python_backend \
-                  "$@")
+                "${cdx}/bin/python" -I \
+                  "${GITHUB_ACTION_PATH}/scripts/run_python_backend.py" "$@"
               }
               read_pyproject() {
                 local output
