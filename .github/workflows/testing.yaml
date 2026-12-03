@@ -3912,7 +3912,10 @@ jobs:
           "${RUNNER_TEMP}/helpers/bin/python" -I -m pip install --quiet \
             --disable-pip-version-check --prefer-binary \
             "cyclonedx-bom==${version}"
-          "${RUNNER_TEMP}/helpers/bin/python" -E -s -m unittest discover \
+          # -I keeps the working directory off the module path; discover
+          # puts the top-level directory (-t) there itself, so the tests
+          # import this checkout's 'scripts' package by name
+          "${RUNNER_TEMP}/helpers/bin/python" -I -m unittest discover \
             -s tests/python -t . -v
 
   ### Test python backend options against real and derived projects ###
@@ -4587,7 +4590,7 @@ jobs:
           json_serial="$(jq -r .serialNumber "${EXTRAS_JSON}")"
           json_edges="$(jq '[.dependencies[].dependsOn[]?] | length' \
             "${EXTRAS_JSON}")"
-          xml_edges="$(python3 -c 'import sys, xml.etree.ElementTree as ET
+          xml_edges="$(python3 -I -c 'import sys, xml.etree.ElementTree as ET
           root = ET.parse(sys.argv[1]).getroot()
           ns = root.tag.split("}")[0] + "}"
           path = "/".join(ns + tag for tag in ("dependencies",
