@@ -206,6 +206,16 @@ inputs:
     description: "Merge mode: name of the merged document's root, reactor:<name>"
     required: false
     default: ${{ github.repository }}
+  merge_pom_file:
+    # yamllint disable-line rule:line-length
+    description: "Merge mode: reactor POM naming the modules to merge, relative to path_prefix"
+    required: false
+    default: "pom.xml"
+  merge_missing_policy:
+    # yamllint disable-line rule:line-length
+    description: "Merge mode: 'fail' or 'warn' when a required reactor module left no BOM to merge"
+    required: false
+    default: "fail"
 
   # Optional, python backend only
   python_version:
@@ -268,7 +278,7 @@ outputs:
     value: ${{ steps.generate.outputs.merge_module_count }}
   merge_missing_bom_count:
     # yamllint disable-line rule:line-length
-    description: "Merge mode: number of pom.xml directories with no target/bom.json"
+    description: "Merge mode: number of reactor modules with no target/bom.json"
     value: ${{ steps.generate.outputs.merge_missing_bom_count }}
 
 runs:
@@ -297,6 +307,9 @@ runs:
         INPUT_GRADLE_VERSION: ${{ inputs.gradle_version }}
         INPUT_DEPENDENCY_MANAGER: ${{ inputs.dependency_manager }}
         INPUT_UNTRUSTED_CHECKOUT: ${{ inputs.untrusted_checkout }}
+        INPUT_MERGE_POM_FILE: ${{ inputs.merge_pom_file }}
+        # yamllint disable-line rule:line-length
+        INPUT_MERGE_MISSING_POLICY: ${{ inputs.merge_missing_policy }}
         # yamllint disable-line rule:line-length
         INPUT_CARGO_CYCLONEDX_VERSION: ${{ inputs.cargo_cyclonedx_version }}
         INPUT_CYCLONEDX_CLI_VERSION: ${{ inputs.cyclonedx_cli_version }}
@@ -461,6 +474,20 @@ runs:
             *)
               echo "Error: mode 'merge' writes sbom_format 'json' only ❌"
               echo "Set sbom_format to 'json' or 'auto'"
+              exit 1 ;;
+          esac
+          case "${INPUT_MERGE_MISSING_POLICY}" in
+            fail|warn) ;;
+            *)
+              echo "Error: invalid merge_missing_policy ❌"
+              echo "Expected 'fail' or 'warn'"
+              exit 1 ;;
+          esac
+          # The merge resolves it and refuses one outside path_prefix
+          case "${INPUT_MERGE_POM_FILE}" in
+            ""|/*)
+              echo "Error: invalid merge_pom_file ❌"
+              echo "Expected a POM path relative to path_prefix"
               exit 1 ;;
           esac
         fi
@@ -1394,6 +1421,8 @@ runs:
         PYTHON_CMD: ${{ steps.python.outputs.python-path }}
         PYTHON_VERSION: ${{ inputs.python_version }}
         MERGE_ROOT_NAME: ${{ inputs.merge_root_name }}
+        MERGE_POM_FILE: ${{ inputs.merge_pom_file }}
+        MERGE_MISSING_POLICY: ${{ inputs.merge_missing_policy }}
         CYCLONEDX_PY_VERSION: ${{ inputs.cyclonedx_py_version }}
         # Maps the include_dev input onto syft's JavaScript cataloger;
         # further per-ecosystem scoping options join here as syft
@@ -1486,20 +1515,22 @@ runs:
               exit 1 ;;
           esac
         fi
-        # Merge mode reads <module>/target/bom.json, so a destination
-        # there would have the clearing below delete one of its inputs
-        # before the merge looks for them.
-        if [ "${MODE}" = "merge" ] && [ "${FILENAME_PREFIX}" = "bom" ] && \
-          [ "${OUTPUT_DIR##*/}" = "target" ] && \
-          { [ -e "${OUTPUT_DIR%/*}/pom.xml" ] || \
-            [ -L "${OUTPUT_DIR%/*}/pom.xml" ]; }; then
-          echo "Error: merge mode would overwrite a module BOM ❌"
-          printf 'Path: %s\n' \
-            "$(printf '%s' "${OUTPUT_DIR}/bom.json" | tr -d '\r\n')"
-          echo "output_directory and filename_prefix name a module's"
-          echo "target/bom.json, which merge mode reads. Choose another"
-          echo "filename_prefix or output_directory."
-          exit 1
+        # Merge mode reads each reactor module's target/bom.json, so a
+        # destination there would have the clearing below delete one
+        # of its inputs before the merge looks for them. The reactor
+        # names the modules, whatever their POM files are called; the
+        # script prints its own ::error::.
+        if [ "${MODE}" = "merge" ]; then
+          if [ -z "${PYTHON_CMD}" ] || [ ! -x "${PYTHON_CMD}" ]; then
+            echo "Error: setup-python provided no interpreter ❌"
+            exit 1
+          fi
+          if ! (cd -- "${GITHUB_ACTION_PATH}" && \
+            "${PYTHON_CMD}" -E -s -m scripts.maven_guard \
+              --top "${PROJECT_DIR}" --pom "${MERGE_POM_FILE}" \
+              --output "${OUTPUT_DIR}/${FILENAME_PREFIX}.json"); then
+            exit 1
+          fi
         fi
         mkdir -p -- "${OUTPUT_DIR}"
 
@@ -2303,8 +2334,10 @@ runs:
               scrubbed_in "${GITHUB_ACTION_PATH}" "${PYTHON_CMD}" -E -s \
                 -m scripts.maven_merge \
                 --top "${PROJECT_DIR}" \
+                --pom "${MERGE_POM_FILE}" \
                 --root-name "${MERGE_ROOT_NAME}" \
                 --spec-version "${SPEC_VERSION}" \
+                --missing-policy "${MERGE_MISSING_POLICY}" \
                 --output "${json_path}" \
                 --report "${merge_report}"
               backend_exit=$?
@@ -3899,7 +3932,7 @@ runs:
           merge_line+=" ${merge_modules} modules and ${merge_others} other"
           merge_line+=" components; ${merge_skipped} tracked or linked BOMs"
           merge_line+=" skipped;"
-          merge_line+=" ${merge_missing} pom.xml directories wrote no BOM"
+          merge_line+=" ${merge_missing} reactor modules wrote no BOM"
         fi
 
         echo "SBOM generation complete: ${component_count} components ✅"

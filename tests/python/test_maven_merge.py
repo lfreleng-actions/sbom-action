@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import cast
 from unittest import mock
 
-from scripts import maven_merge
+from scripts import maven_guard, maven_merge
 
 ROOT_NAME = "example/project"
 
@@ -62,11 +63,40 @@ def library(ref: str, scope: str | None = "required") -> Document:
     return component
 
 
-def place(top: Path, module: str, bom: object) -> None:
-    """Write a module at ``top/module`` with ``bom`` as its target BOM."""
+def pom(
+    packaging: str = "jar", modules: list[str] | None = None, body: str = ""
+) -> str:
+    """Return a POM with ``packaging``, listing ``modules``, then ``body``."""
+    listed = "".join(f"<module>{module}</module>" for module in modules or [])
+    return (
+        '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+        + f"<modelVersion>4.0.0</modelVersion><packaging>{packaging}</packaging>"
+        + (f"<modules>{listed}</modules>" if listed else "")
+        + f"{body}</project>"
+    )
+
+
+def register(top: Path, module: str) -> None:
+    """List ``module`` in the reactor POM at ``top``, writing it if absent."""
+    root = top / "pom.xml"
+    text = root.read_text("utf-8") if root.exists() else ""
+    modules = re.findall(r"<module>([^<]*)</module>", text)
+    if not text or (module != "." and module not in modules):
+        listed = [*modules, module] if module != "." else modules
+        _ = root.write_text(pom("pom", listed), encoding="utf-8")
+
+
+def place(top: Path, module: str, bom: object, listed: bool = True) -> None:
+    """Write a module at ``top/module`` with ``bom`` as its target BOM.
+
+    A listed module joins the reactor the POM at ``top`` names.
+    """
     directory = top / module
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "pom.xml").touch()
+    if listed:
+        register(top, module)
+    if not (directory / "pom.xml").exists():
+        _ = (directory / "pom.xml").write_text(pom(), encoding="utf-8")
     if bom is not None:
         (directory / "target").mkdir(exist_ok=True)
         text = bom if isinstance(bom, str) else json.dumps(bom)
@@ -284,7 +314,7 @@ class SbomMerge(MergeCase):
         git("init", "-q", str(self.top))
         git("-C", str(self.top), "add", "archived/old")
 
-        _ = self.merge()
+        _ = self.merge(None, "--missing-policy", "warn")
 
         self.assert_passes()
         self.assertEqual(self.refs(), sorted([API, IMPL, GUAVA, NETTY]))
@@ -301,7 +331,7 @@ class SbomMerge(MergeCase):
             git("init", "-q", str(repo))
         git("-C", str(self.top / "lib"), "add", "old")
 
-        _ = self.merge()
+        _ = self.merge(None, "--missing-policy", "warn")
 
         self.assert_passes()
         self.assertIn("lib/old/target/bom.json", self.log)
@@ -356,7 +386,7 @@ class SbomMerge(MergeCase):
         """A BOM in a target tree or beside no pom.xml is not a module."""
         reactor(self.top)
         bogus = json.dumps({"bomFormat": "bogus"})
-        place(self.top, "impl/target/it/sample", bogus)
+        place(self.top, "impl/target/it/sample", bogus, False)
         stray = self.top / "docs/target"
         stray.mkdir(parents=True)
         _ = (stray / "bom.json").write_text(bogus, encoding="utf-8")
@@ -533,7 +563,7 @@ class SbomMergeContract(MergeCase):
             outside / "bom.json"
         )
 
-        _ = self.merge()
+        _ = self.merge(None, "--missing-policy", "warn")
 
         self.assert_passes()
         self.assertNotIn(NETTY, self.refs())
@@ -551,7 +581,7 @@ class SbomMergeContract(MergeCase):
         place(self.top, "api", module_bom(API, [], {API: []}))
 
         with mock.patch(
-            "scripts.maven_discovery.subprocess.run",
+            "scripts.maven_tracked.subprocess.run",
             side_effect=FileNotFoundError("git"),
         ):
             _ = self.merge()
@@ -560,10 +590,10 @@ class SbomMergeContract(MergeCase):
         self.assertIn("::warning::Could not ask git", self.log)
         self.assertIn("Merged api/target/bom.json", self.log)
 
-    def test_prunes_invoker_projects(self) -> None:
+    def test_ignores_an_invoker_project_outside_the_reactor(self) -> None:
         """A project maven-invoker-plugin ran under src/it is no module."""
         reactor(self.top)
-        place(self.top, "impl/src/it/sample", module_bom(NETTY, [], {}))
+        place(self.top, "impl/src/it/sample", module_bom(NETTY, [], {}), False)
 
         _ = self.merge()
 
@@ -590,7 +620,7 @@ class SbomMergeContract(MergeCase):
         reactor(self.top)
         place(self.top, "nobom", None)
 
-        _ = self.merge()
+        _ = self.merge(None, "--missing-policy", "warn")
 
         self.assert_passes()
         self.assertEqual(
@@ -605,6 +635,7 @@ class SbomMergeContract(MergeCase):
             },
         )
         self.assertIn("No BOM: nobom", self.log)
+        self.assertIn("::warning::The reactor module nobom left no BOM", self.log)
         self.assertIn(
             "merged 2 module BOMs into 2 modules and 2 other components", self.log
         )
@@ -722,3 +753,396 @@ class SbomMergeContract(MergeCase):
 
 if __name__ == "__main__":
     _ = unittest.main()
+
+
+class ReactorDiscovery(MergeCase):
+    """The reactor POM, not the tree, names the modules to merge."""
+
+    def warn(self) -> int:
+        """Merge the workspace under the warn policy."""
+        return self.merge(None, "--missing-policy", "warn")
+
+    def test_fails_closed_on_a_module_without_a_bom(self) -> None:
+        """A reactor module that wrote no BOM leaves a gap, so it fails."""
+        reactor(self.top)
+        place(self.top, "nobom", None)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("nobom", self.log)
+        self.assertIn("merge_missing_policy", self.log)
+
+    def test_warns_of_a_module_without_a_bom(self) -> None:
+        """The warn policy merges the rest and names the gap."""
+        reactor(self.top)
+        place(self.top, "nobom", None)
+
+        _ = self.warn()
+
+        self.assert_passes()
+        self.assertIn("::warning::The reactor module nobom left no BOM", self.log)
+        self.assertEqual(self.refs(), sorted([API, IMPL, GUAVA, NETTY]))
+
+    def test_a_skipped_bom_is_a_gap(self) -> None:
+        """A module whose only BOM is tracked has no BOM from this build."""
+        reactor(self.top)
+        place(self.top, "archived", module_bom(NETTY, [], {NETTY: []}))
+        git("init", "-q", str(self.top))
+        git("-C", str(self.top), "add", "archived")
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("left no BOM to merge, so the document", self.log)
+        self.assertIn(": archived.", self.log)
+
+    def test_a_profile_module_is_optional(self) -> None:
+        """A module only a profile lists may be unbuilt, but merges if built."""
+        reactor(self.top)
+        for module, bom in (("extra", None), ("tools", module_bom(NETTY, [], {}))):
+            place(self.top, module, bom, False)
+        profiles = (
+            "<profiles><profile><id>more</id><modules>"
+            + "<module>extra</module><module>tools</module>"
+            + "</modules></profile></profiles>"
+        )
+        _ = (self.top / "pom.xml").write_text(
+            pom("pom", ["api", "impl"], profiles), encoding="utf-8"
+        )
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertIn("Merged tools/target/bom.json", self.log)
+        self.assertIn("No BOM: extra", self.log)
+        self.assertEqual(self.report()["missing_count"], 2, "the root and extra")
+
+    def test_an_aggregator_with_dependencies_is_required(self) -> None:
+        """A pom-packaged module that has or may inherit dependencies is."""
+        dependency = (
+            "<dependencies><dependency><groupId>io.netty</groupId>"
+            + "<artifactId>netty-common</artifactId></dependency></dependencies>"
+        )
+        inherits = pom("pom", body="<parent><artifactId>p</artifactId></parent>")
+        external = "<parent><artifactId>p</artifactId><relativePath/></parent>"
+        for module, written in (
+            ("declares", pom("pom", body=dependency)),
+            ("parent/child", inherits),
+            ("external", pom("pom", body=external)),
+        ):
+            with self.subTest(module=module):
+                top = self.top / module.replace("/", "-")
+                reactor(top)
+                place(top, module, None)
+                _ = (top / module / "pom.xml").write_text(written, encoding="utf-8")
+                if module == "parent/child":
+                    _ = (top / "parent" / "pom.xml").write_text(
+                        pom("pom", body="<artifactId>p</artifactId>" + dependency),
+                        encoding="utf-8",
+                    )
+
+                _ = self.merge(top)
+
+                self.assert_fails()
+                self.assertIn(f": {module}.", self.log)
+
+    def test_a_local_parent_with_other_coordinates_proves_nothing(self) -> None:
+        """Maven resolves a parent the relativePath POM does not match."""
+        named = "<groupId>org.example</groupId><artifactId>{}</artifactId>"
+        parent = "<parent>" + named + "<version>{}</version></parent>"
+        for index, (wanted, version, fails) in enumerate(
+            (
+                ("root", "1", False),
+                ("root", "[1,2)", False),
+                ("root", "[1.0.1,2)", True),
+                ("elsewhere", "1", True),
+            )
+        ):
+            with self.subTest(parent=wanted, version=version):
+                top = self.top / str(index)
+                reactor(top)
+                place(top, "child", None)
+                _ = (top / "child" / "pom.xml").write_text(
+                    pom("pom", body=parent.format(wanted, version)), encoding="utf-8"
+                )
+                root = named.format("root") + "<version>1</version>"
+                _ = (top / "pom.xml").write_text(
+                    pom("pom", ["api", "impl", "child"], root), encoding="utf-8"
+                )
+
+                _ = self.merge(top)
+
+                if fails:
+                    self.assert_fails()
+                    self.assertIn(": child.", self.log)
+                else:
+                    self.assert_passes()
+
+    def test_a_revisited_parent_proves_nothing(self) -> None:
+        """A relativePath back to a visited POM must still name the parent.
+
+        root's parent is build/pom.xml, whose own parent, corporate,
+        Maven resolves from a repository: its default relativePath
+        points back at root, which is not corporate.
+        """
+        named = "<groupId>t</groupId><artifactId>{}</artifactId><version>1</version>"
+        root_bom = "pkg:maven/t/root@1?type=pom"
+        reactor(self.top)
+        place(self.top, ".", module_bom(root_bom, [], {root_bom: []}))
+        place(self.top, "child", None)
+        for path, body in (
+            (
+                "pom.xml",
+                named.format("root")
+                + "<parent>"
+                + named.format("build")
+                + "<relativePath>build/pom.xml</relativePath></parent>",
+            ),
+            (
+                "build/pom.xml",
+                named.format("build")
+                + "<parent>"
+                + named.format("corporate")
+                + "</parent>",
+            ),
+            ("child/pom.xml", "<parent>" + named.format("root") + "</parent>"),
+        ):
+            (self.top / path).parent.mkdir(exist_ok=True)
+            modules = ["api", "impl", "child"] if path == "pom.xml" else None
+            _ = (self.top / path).write_text(
+                pom("pom", modules, body), encoding="utf-8"
+            )
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn(": child.", self.log)
+
+    def test_reads_backslashes_as_separators(self) -> None:
+        """Maven takes either separator in a module or a relativePath."""
+        reactor(self.top)
+        place(self.top, "nested/app", module_bom(NETTY, [], {NETTY: []}), False)
+        place(self.top, "kid", None, False)
+        coordinates = (
+            "<groupId>t</groupId><artifactId>root</artifactId><version>1</version>"
+        )
+        _ = (self.top / "pom.xml").write_text(
+            pom("pom", ["api", "impl", "nested\\app", "kid"], coordinates),
+            encoding="utf-8",
+        )
+        _ = (self.top / "kid" / "pom.xml").write_text(
+            pom(
+                "pom",
+                body="<parent>"
+                + coordinates
+                + "<relativePath>..\\pom.xml</relativePath></parent>",
+            ),
+            encoding="utf-8",
+        )
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertIn("Merged nested/app/target/bom.json", self.log)
+
+    def test_refuses_a_document_type_in_any_encoding(self) -> None:
+        """A UTF-16 POM cannot slip an entity past the check."""
+        reactor(self.top)
+        _ = (self.top / "api" / "pom.xml").write_bytes(
+            (
+                '<?xml version="1.0" encoding="UTF-16"?>'
+                + '<!DOCTYPE project [<!ENTITY x "jar">]>'
+                + "<project><packaging>&x;</packaging></project>"
+            ).encode("utf-16")
+        )
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("api/pom.xml declares a document type", self.log)
+
+    def test_refuses_a_linked_pom_whose_module_lies_outside(self) -> None:
+        """A POM linked from outside path_prefix still has its BOM there."""
+        reactor(self.top)
+        sibling = self.top.parent / "sibling"
+        (sibling / "target").mkdir(parents=True)
+        place(self.top, "spare", None, False)
+        (sibling / "module.xml").symlink_to(self.top / "spare" / "pom.xml")
+        _ = (sibling / "target" / "bom.json").write_text(
+            json.dumps(module_bom(NETTY, [], {NETTY: []})), encoding="utf-8"
+        )
+        _ = (self.top / "pom.xml").write_text(
+            pom("pom", ["api", "impl", "../sibling/module.xml"]), encoding="utf-8"
+        )
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("outside path_prefix", self.log)
+
+    def test_modules_sharing_a_linked_pom_stay_distinct(self) -> None:
+        """Each module has its own BOM, whichever file its POM is."""
+        reactor(self.top)
+        place(self.top, "copy", None)
+        (self.top / "copy" / "pom.xml").unlink()
+        (self.top / "copy" / "pom.xml").symlink_to(self.top / "api" / "pom.xml")
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn(": copy.", self.log)
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            result = maven_guard.main(
+                ["--top", str(self.top)]
+                + ["--output", str(self.top / "copy" / "target" / "bom.json")]
+            )
+        self.assertEqual(result, 1, stdout.getvalue())
+
+    def test_refuses_an_output_on_a_module_bom(self) -> None:
+        """maven_guard knows a module by the reactor, not its POM name."""
+        reactor(self.top)
+        place(self.top, "group", None)
+        _ = (self.top / "group" / "pom.xml").write_text(
+            pom("pom", ["leaf/module.xml"]), encoding="utf-8"
+        )
+        leaf = self.top / "group" / "leaf"
+        leaf.mkdir()
+        _ = (leaf / "module.xml").write_text(pom(), encoding="utf-8")
+        for output, status in ((leaf / "target" / "bom.json", 1), (self.out, 0)):
+            with self.subTest(output=output.name):
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    result = maven_guard.main(
+                        ["--top", str(self.top), "--output", str(output)]
+                    )
+
+                self.assertEqual(result, status, stdout.getvalue())
+                if status:
+                    self.assertIn("would overwrite the module BOM", stdout.getvalue())
+
+    def test_ignores_projects_outside_the_reactor(self) -> None:
+        """A built project no POM lists is not this reactor's module."""
+        reactor(self.top)
+        orphan = "pkg:maven/org.example/orphan@1.0.0?type=jar"
+        place(self.top, "orphan", module_bom(orphan, [], {orphan: []}), False)
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertNotIn("orphan", self.log)
+        self.assertNotIn(orphan, self.refs())
+
+    def test_merges_a_listed_module_under_src_it(self) -> None:
+        """The reactor, not a directory name, decides what is a module."""
+        reactor(self.top)
+        place(self.top, "impl/src/it/sample", module_bom(NETTY, [], {NETTY: []}))
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertIn("Merged impl/src/it/sample/target/bom.json", self.log)
+
+    def test_follows_nested_modules_by_directory_or_file(self) -> None:
+        """A module lists its own modules, by directory or by POM file."""
+        reactor(self.top)
+        place(self.top, "group", None)
+        _ = (self.top / "group" / "pom.xml").write_text(
+            pom("pom", ["leaf/module.xml"]), encoding="utf-8"
+        )
+        leaf = self.top / "group" / "leaf"
+        (leaf / "target").mkdir(parents=True)
+        _ = (leaf / "module.xml").write_text(pom(), encoding="utf-8")
+        _ = (leaf / "target" / "bom.json").write_text(
+            json.dumps(module_bom(NETTY, [], {NETTY: []})), encoding="utf-8"
+        )
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertIn("Merged group/leaf/target/bom.json", self.log)
+
+    def test_reads_the_reactor_the_pom_argument_names(self) -> None:
+        """--pom picks the reactor POM, relative to the top."""
+        reactor(self.top)
+        _ = (self.top / "api.xml").write_text(pom("pom", ["api"]), encoding="utf-8")
+
+        _ = self.merge(None, "--pom", "api.xml")
+
+        self.assert_passes()
+        self.assertEqual(self.refs(), sorted([API, GUAVA]))
+
+    def test_follows_the_subprojects_maven_4_finds_itself(self) -> None:
+        """A later-model aggregator listing nothing builds its subdirectories."""
+        later = (
+            '<project xmlns="http://maven.apache.org/POM/4.1.0">'
+            + "<packaging>pom</packaging>{}</project>"
+        )
+        place(self.top, "api", module_bom(API, [library(GUAVA)], {API: [GUAVA]}), False)
+        place(self.top, "impl", None, False)
+        place(self.top, "docs/deep", None, False)
+        for case, written, failing in (
+            ("implicit", later.format(""), "impl"),
+            ("profile", later.format("<profiles><profile/></profiles>"), "impl"),
+            ("empty list", later.format("<subprojects/>"), None),
+            ("listed", later.format("<modules><module>api</module></modules>"), None),
+            ("4.0.0", pom("pom"), None),
+        ):
+            with self.subTest(case=case):
+                _ = (self.top / "pom.xml").write_text(written, encoding="utf-8")
+
+                _ = self.merge()
+
+                self.assertNotIn("deep", self.log, "only direct subdirectories")
+                if failing:
+                    self.assert_fails()
+                    self.assertIn(f": {failing}.", self.log)
+                else:
+                    self.assertNotIn("impl", self.log)
+
+    def test_skips_a_profile_module_outside_the_path_prefix(self) -> None:
+        """A module only a profile lists may be unbuilt, wherever it lies."""
+        reactor(self.top)
+        outside = self.top.parent / "other"
+        outside.mkdir()
+        _ = (outside / "pom.xml").write_text(pom(), encoding="utf-8")
+        profiles = (
+            "<profiles><profile><modules><module>../other</module>"
+            + "</modules></profile></profiles>"
+        )
+        _ = (self.top / "pom.xml").write_text(
+            pom("pom", ["api", "impl"], profiles), encoding="utf-8"
+        )
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertIn("::warning::Skipped ../other/pom.xml: only a profile", self.log)
+        self.assertEqual(self.refs(), sorted([API, IMPL, GUAVA, NETTY]))
+
+    def test_fails_on_a_reactor_it_cannot_read(self) -> None:
+        """A missing, malformed or unresolvable reactor fails by name."""
+        outside = self.top.parent / "outside"
+        outside.mkdir()
+        _ = (outside / "pom.xml").write_text(pom(), encoding="utf-8")
+        for case, written, expected in (
+            ("absent", None, "No reactor POM at pom.xml"),
+            ("malformed", "<project>", "pom.xml is not well-formed XML"),
+            ("doctype", "<!DOCTYPE project><project/>", "declares a document type"),
+            ("not a POM", "<settings/>", "its root is not <project>"),
+            ("variable", pom("pom", ["${extra}"]), "'${extra}'"),
+            ("ghost", pom("pom", ["ghost"]), "ghost/pom.xml, which does not exist"),
+            ("outside", pom("pom", ["../outside"]), "outside path_prefix"),
+        ):
+            with self.subTest(case=case):
+                place(self.top, "api", module_bom(API, [], {API: []}))
+                if written is None:
+                    (self.top / "pom.xml").unlink()
+                else:
+                    _ = (self.top / "pom.xml").write_text(written, encoding="utf-8")
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn(expected, self.log)
