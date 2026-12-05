@@ -9,15 +9,19 @@ installed, so it uses the standard library alone:
 
   python -m scripts.maven_merge --top <dir> --pom <reactor-pom>
     --root-name <name> --spec-version <v> --missing-policy <policy>
+    --discover-subprojects <true|false>
     --output <json-out> --report <report-out>
 
 maven_discovery reads the reactor from <reactor-pom>, relative to <dir>,
-and finds each module's target/bom.json. A required module whose BOM
-did not merge fails the merge under the 'fail' policy, the default, and
-draws a warning under 'warn'. The merge keeps
-the shape grype-scan-action reads a dependency graph from: one
-synthetic root with an empty dependsOn, each module once and unscoped,
-each third-party component once at its strongest scope, and every edge.
+and finds each module's target/bom.json. --discover-subprojects 'false'
+says the build ran with maven.project.discoverSubprojects=false, so no
+POM gets the subprojects Maven 4 would otherwise find itself. A
+required module whose BOM did not merge fails the merge under the
+'fail' policy, the default, and draws a warning under 'warn'. The
+merge keeps the shape grype-scan-action reads a dependency graph from:
+one synthetic root with an empty dependsOn, each module once and
+unscoped, each third-party component once at its strongest scope, and
+every edge.
 
 <spec-version> is 'auto', taking the modules' own specVersion, or one
 they must carry. The counts the action reports go to <report-out>.
@@ -252,6 +256,7 @@ def resolve_spec(boms: list[ModuleBom], requested: str) -> str:
 
 
 MISSING_POLICIES = ("fail", "warn")
+BOOLEANS = ("true", "false")
 
 
 @dataclass
@@ -265,14 +270,28 @@ class Request:
     missing_policy: str
     output: str
     report: str
+    discover_subprojects: bool = True
 
 
-def check_gaps(gaps: list[str], top: str, policy: str) -> None:
-    """Fail on, or warn of, required modules whose BOM did not merge."""
+def check_gaps(
+    gaps: list[str], top: str, policy: str, implicit: list[str] | None = None
+) -> None:
+    """Fail on, or warn of, required modules whose BOM did not merge.
+
+    ``implicit`` names the modules Maven 4 found itself; the failure
+    points at merge_discover_subprojects when it names one.
+    """
     names = [relative(path, top) for path in gaps]
     if not names:
         return
     if policy == "fail":
+        hint = ""
+        if set(gaps) & set(implicit or []):
+            hint = (
+                " Maven 4 finds some of these itself; if the build ran with"
+                + " maven.project.discoverSubprojects=false, set"
+                + " merge_discover_subprojects to 'false'."
+            )
         raise MergeError(
             f"{len(names)} reactor module{'' if len(names) == 1 else 's'} left"
             + " no BOM to merge, so the document would miss"
@@ -280,6 +299,7 @@ def check_gaps(gaps: list[str], top: str, policy: str) -> None:
             + f" {', '.join(names)}."
             + " Bind cyclonedx-maven-plugin makeBom in every module, or set"
             + " merge_missing_policy to 'warn' to merge the rest."
+            + hint
         )
     for name in names:
         warn(f"The reactor module {name} left no BOM to merge.")
@@ -288,7 +308,7 @@ def check_gaps(gaps: list[str], top: str, policy: str) -> None:
 def run(request: Request) -> None:
     """Merge the reactor's module BOMs, or raise MergeError."""
     top = request.top
-    found = discover(top, request.pom)
+    found = discover(top, request.pom, request.discover_subprojects)
     if not found.boms:
         reason = (
             "Merge mode found no target/bom.json in a reactor module under"
@@ -302,7 +322,7 @@ def run(request: Request) -> None:
             if skipped:
                 reason += f" {len(skipped)} BOMs were skipped because {why}."
         raise MergeError(reason)
-    check_gaps(found.gaps, top, request.missing_policy)
+    check_gaps(found.gaps, top, request.missing_policy, found.implicit)
     boms = [load(path, relative(path, top)) for path in found.boms]
     spec = resolve_spec(boms, request.spec_version)
     merged = merge(boms, request.root_name)
@@ -349,7 +369,9 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument(
         "--missing-policy", choices=MISSING_POLICIES, default="fail"
     )
+    _ = parser.add_argument("--discover-subprojects", choices=BOOLEANS, default="true")
     arguments = parser.parse_args(argv)
+    discover_subprojects = cast("str", arguments.discover_subprojects) == "true"
     try:
         run(
             Request(
@@ -360,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
                 missing_policy=cast("str", arguments.missing_policy),
                 output=cast("str", arguments.output),
                 report=cast("str", arguments.report),
+                discover_subprojects=discover_subprojects,
             )
         )
     except (MergeError, ReactorError) as error:

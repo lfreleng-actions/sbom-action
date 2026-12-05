@@ -1113,7 +1113,6 @@ class ReactorDiscovery(MergeCase):
         place(self.top, "alpha", None, False)
         place(self.top, "beta", None, False)
 
-    @unittest.expectedFailure
     def test_discovery_on_names_the_input_that_turns_it_off(self) -> None:
         """Subdirectories Maven 4 finds itself are gaps unless turned off."""
         for extra in ([], ["--discover-subprojects", "true"]):
@@ -1126,7 +1125,6 @@ class ReactorDiscovery(MergeCase):
                 self.assertIn(": alpha, beta.", self.log)
                 self.assertIn("merge_discover_subprojects", self.log)
 
-    @unittest.expectedFailure
     def test_discovery_off_follows_listed_modules_alone(self) -> None:
         """With discovery off, no subdirectory is a module unless listed."""
         self.implicit_reactor()
@@ -1136,7 +1134,6 @@ class ReactorDiscovery(MergeCase):
         self.assert_passes()
         self.assertEqual(self.report()["missing_count"], 0)
 
-    @unittest.expectedFailure
     def test_a_pom_property_does_not_turn_discovery_off(self) -> None:
         """maven.project.discoverSubprojects is a user property, not a POM one."""
         self.implicit_reactor(
@@ -1150,7 +1147,6 @@ class ReactorDiscovery(MergeCase):
         self.assertIn(": alpha, beta.", self.log)
         self.assertIn("merge_discover_subprojects", self.log)
 
-    @unittest.expectedFailure
     def test_discovery_off_keeps_listed_subprojects(self) -> None:
         """Turning discovery off leaves an explicit list in force."""
         self.implicit_reactor(
@@ -1164,7 +1160,6 @@ class ReactorDiscovery(MergeCase):
         self.assertNotIn("beta", self.log)
         self.assertNotIn("merge_discover_subprojects", self.log)
 
-    @unittest.expectedFailure
     def test_refuses_a_discover_subprojects_value_but_true_or_false(self) -> None:
         """The option takes 'true' or 'false' and nothing else."""
         reactor(self.top)
@@ -1175,7 +1170,6 @@ class ReactorDiscovery(MergeCase):
             _ = self.merge(None, "--discover-subprojects", "auto")
         self.assertIn("invalid choice: 'auto'", stderr.getvalue())
 
-    @unittest.expectedFailure
     def test_guard_protects_implicit_boms_only_with_discovery_on(self) -> None:
         """maven_guard reads the reactor as the merge does."""
         self.implicit_reactor()
