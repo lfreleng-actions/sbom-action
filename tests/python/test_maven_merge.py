@@ -772,6 +772,7 @@ class ReactorDiscovery(MergeCase):
         self.assert_fails()
         self.assertIn("nobom", self.log)
         self.assertIn("merge_missing_policy", self.log)
+        self.assertNotIn("merge_discover_subprojects", self.log)
 
     def test_warns_of_a_module_without_a_bom(self) -> None:
         """The warn policy merges the rest and names the gap."""
@@ -1100,6 +1101,95 @@ class ReactorDiscovery(MergeCase):
                     self.assertIn(f": {failing}.", self.log)
                 else:
                     self.assertNotIn("impl", self.log)
+
+    def implicit_reactor(self, body: str = "") -> None:
+        """Lay out a module-less 4.1.0 root with a BOM and two bare subdirectories."""
+        _ = (self.top / "pom.xml").write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.1.0">'
+            + f"<packaging>pom</packaging>{body}</project>",
+            encoding="utf-8",
+        )
+        place(self.top, ".", module_bom(API, [], {API: []}), False)
+        place(self.top, "alpha", None, False)
+        place(self.top, "beta", None, False)
+
+    @unittest.expectedFailure
+    def test_discovery_on_names_the_input_that_turns_it_off(self) -> None:
+        """Subdirectories Maven 4 finds itself are gaps unless turned off."""
+        for extra in ([], ["--discover-subprojects", "true"]):
+            with self.subTest(extra=extra):
+                self.implicit_reactor()
+
+                _ = self.merge(None, *extra)
+
+                self.assert_fails()
+                self.assertIn(": alpha, beta.", self.log)
+                self.assertIn("merge_discover_subprojects", self.log)
+
+    @unittest.expectedFailure
+    def test_discovery_off_follows_listed_modules_alone(self) -> None:
+        """With discovery off, no subdirectory is a module unless listed."""
+        self.implicit_reactor()
+
+        _ = self.merge(None, "--discover-subprojects", "false")
+
+        self.assert_passes()
+        self.assertEqual(self.report()["missing_count"], 0)
+
+    @unittest.expectedFailure
+    def test_a_pom_property_does_not_turn_discovery_off(self) -> None:
+        """maven.project.discoverSubprojects is a user property, not a POM one."""
+        self.implicit_reactor(
+            "<properties><maven.project.discoverSubprojects>false"
+            + "</maven.project.discoverSubprojects></properties>"
+        )
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn(": alpha, beta.", self.log)
+        self.assertIn("merge_discover_subprojects", self.log)
+
+    @unittest.expectedFailure
+    def test_discovery_off_keeps_listed_subprojects(self) -> None:
+        """Turning discovery off leaves an explicit list in force."""
+        self.implicit_reactor(
+            "<subprojects><subproject>alpha</subproject></subprojects>"
+        )
+
+        _ = self.merge(None, "--discover-subprojects", "false")
+
+        self.assert_fails()
+        self.assertIn(": alpha.", self.log)
+        self.assertNotIn("beta", self.log)
+        self.assertNotIn("merge_discover_subprojects", self.log)
+
+    @unittest.expectedFailure
+    def test_refuses_a_discover_subprojects_value_but_true_or_false(self) -> None:
+        """The option takes 'true' or 'false' and nothing else."""
+        reactor(self.top)
+        _ = self.merge(None, "--discover-subprojects", "false")
+        self.assert_passes()
+        stderr = io.StringIO()
+        with mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit):
+            _ = self.merge(None, "--discover-subprojects", "auto")
+        self.assertIn("invalid choice: 'auto'", stderr.getvalue())
+
+    @unittest.expectedFailure
+    def test_guard_protects_implicit_boms_only_with_discovery_on(self) -> None:
+        """maven_guard reads the reactor as the merge does."""
+        self.implicit_reactor()
+        output = self.top / "alpha" / "target" / "bom.json"
+        for value, status in (("true", 1), ("false", 0)):
+            with self.subTest(value=value):
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    result = maven_guard.main(
+                        ["--top", str(self.top), "--output", str(output)]
+                        + ["--discover-subprojects", value]
+                    )
+
+                self.assertEqual(result, status, stdout.getvalue())
 
     def test_skips_a_profile_module_outside_the_path_prefix(self) -> None:
         """A module only a profile lists may be unbuilt, wherever it lies."""
