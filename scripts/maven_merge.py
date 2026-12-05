@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from scripts.maven_discovery import ReactorError, discover, relative, shown, warn
+from scripts.maven_tools import merge_tools
 
 AUTO = "auto"
 
@@ -156,66 +157,6 @@ def with_valid_scope(component: dict[str, object]) -> dict[str, object]:
     return {**component, "scope": "required"}
 
 
-def tool_component(tool: object) -> object:
-    """Recast a deprecated metadata.tools list entry as a component.
-
-    The fields map as cyclonedx-python-lib maps them between the two
-    shapes, the vendor becoming the group.
-    """
-    if not isinstance(tool, dict):
-        return tool
-    entry = cast("dict[str, object]", tool)
-    component: dict[str, object] = {"type": "application"}
-    if "vendor" in entry:
-        component["group"] = entry["vendor"]
-    component["name"] = entry.get("name", "")
-    for key in ("version", "hashes", "externalReferences"):
-        if key in entry:
-            component[key] = entry[key]
-    return component
-
-
-def wrapped_tools(tools: object) -> dict[str, object]:
-    """Return metadata.tools in the 1.5 shape, whichever shape it has."""
-    if isinstance(tools, list):
-        listed = cast("list[object]", tools)
-        return {"components": [tool_component(tool) for tool in listed]}
-    return as_dict(tools)
-
-
-def merge_tools(boms: list[ModuleBom]) -> object:
-    """Carry metadata.tools over from every module BOM, once each.
-
-    CycloneDX 1.4 lists tools directly; 1.5 on wraps them in
-    'components' and 'services', and still accepts the deprecated list.
-    The wrapped shape wins when any BOM carries it, whichever BOM comes
-    first, and a list another BOM carries joins it as components, so
-    the generator a classifier looks for is never dropped.
-    """
-    if not any(isinstance(bom.tools, dict) for bom in boms):
-        listed: list[object] = []
-        for bom in boms:
-            if isinstance(bom.tools, list):
-                listed.extend(cast("list[object]", bom.tools))
-        return unique(listed)
-    merged: dict[str, object] = {}
-    for bom in boms:
-        for key, value in wrapped_tools(bom.tools).items():
-            kept = merged.get(key)
-            if isinstance(value, list) and isinstance(kept, list):
-                joined = [*cast("list[object]", kept), *cast("list[object]", value)]
-                merged[key] = unique(joined)
-            elif key not in merged:
-                merged[key] = cast("object", value)
-    return merged
-
-
-def unique(entries: list[object]) -> list[object]:
-    """Drop repeated entries, keeping the first of each."""
-    keyed = {json.dumps(entry, sort_keys=True): entry for entry in entries}
-    return list(keyed.values())
-
-
 @dataclass
 class Merged:
     """The merged document and what went into it."""
@@ -274,7 +215,7 @@ def merge(boms: list[ModuleBom], root_name: str) -> Merged:
         "version": 1,
         "metadata": {
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "tools": merge_tools(boms),
+            "tools": merge_tools([bom.tools for bom in boms]),
             "component": {"type": "application", "bom-ref": root, "name": name},
         },
         "components": [*modules.values(), *third_party.values()],
