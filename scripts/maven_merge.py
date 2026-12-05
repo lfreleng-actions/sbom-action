@@ -9,15 +9,19 @@ installed, so it uses the standard library alone:
 
   python -m scripts.maven_merge --top <dir> --pom <reactor-pom>
     --root-name <name> --spec-version <v> --missing-policy <policy>
+    --discover-subprojects <true|false>
     --output <json-out> --report <report-out>
 
 maven_discovery reads the reactor from <reactor-pom>, relative to <dir>,
-and finds each module's target/bom.json. A required module whose BOM
-did not merge fails the merge under the 'fail' policy, the default, and
-draws a warning under 'warn'. The merge keeps
-the shape grype-scan-action reads a dependency graph from: one
-synthetic root with an empty dependsOn, each module once and unscoped,
-each third-party component once at its strongest scope, and every edge.
+and finds each module's target/bom.json. --discover-subprojects 'false'
+says the build ran with maven.project.discoverSubprojects=false, so no
+POM gets the subprojects Maven 4 would otherwise find itself. A
+required module whose BOM did not merge fails the merge under the
+'fail' policy, the default, and draws a warning under 'warn'. The
+merge keeps the shape grype-scan-action reads a dependency graph from:
+one synthetic root with an empty dependsOn, each module once and
+unscoped, each third-party component once at its strongest scope, and
+every edge.
 
 <spec-version> is 'auto', taking the modules' own specVersion, or one
 they must carry. The counts the action reports go to <report-out>.
@@ -35,6 +39,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from scripts.maven_discovery import ReactorError, discover, relative, shown, warn
+from scripts.maven_tools import merge_tools
 
 AUTO = "auto"
 
@@ -156,66 +161,6 @@ def with_valid_scope(component: dict[str, object]) -> dict[str, object]:
     return {**component, "scope": "required"}
 
 
-def tool_component(tool: object) -> object:
-    """Recast a deprecated metadata.tools list entry as a component.
-
-    The fields map as cyclonedx-python-lib maps them between the two
-    shapes, the vendor becoming the group.
-    """
-    if not isinstance(tool, dict):
-        return tool
-    entry = cast("dict[str, object]", tool)
-    component: dict[str, object] = {"type": "application"}
-    if "vendor" in entry:
-        component["group"] = entry["vendor"]
-    component["name"] = entry.get("name", "")
-    for key in ("version", "hashes", "externalReferences"):
-        if key in entry:
-            component[key] = entry[key]
-    return component
-
-
-def wrapped_tools(tools: object) -> dict[str, object]:
-    """Return metadata.tools in the 1.5 shape, whichever shape it has."""
-    if isinstance(tools, list):
-        listed = cast("list[object]", tools)
-        return {"components": [tool_component(tool) for tool in listed]}
-    return as_dict(tools)
-
-
-def merge_tools(boms: list[ModuleBom]) -> object:
-    """Carry metadata.tools over from every module BOM, once each.
-
-    CycloneDX 1.4 lists tools directly; 1.5 on wraps them in
-    'components' and 'services', and still accepts the deprecated list.
-    The wrapped shape wins when any BOM carries it, whichever BOM comes
-    first, and a list another BOM carries joins it as components, so
-    the generator a classifier looks for is never dropped.
-    """
-    if not any(isinstance(bom.tools, dict) for bom in boms):
-        listed: list[object] = []
-        for bom in boms:
-            if isinstance(bom.tools, list):
-                listed.extend(cast("list[object]", bom.tools))
-        return unique(listed)
-    merged: dict[str, object] = {}
-    for bom in boms:
-        for key, value in wrapped_tools(bom.tools).items():
-            kept = merged.get(key)
-            if isinstance(value, list) and isinstance(kept, list):
-                joined = [*cast("list[object]", kept), *cast("list[object]", value)]
-                merged[key] = unique(joined)
-            elif key not in merged:
-                merged[key] = cast("object", value)
-    return merged
-
-
-def unique(entries: list[object]) -> list[object]:
-    """Drop repeated entries, keeping the first of each."""
-    keyed = {json.dumps(entry, sort_keys=True): entry for entry in entries}
-    return list(keyed.values())
-
-
 @dataclass
 class Merged:
     """The merged document and what went into it."""
@@ -274,7 +219,7 @@ def merge(boms: list[ModuleBom], root_name: str) -> Merged:
         "version": 1,
         "metadata": {
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "tools": merge_tools(boms),
+            "tools": merge_tools([bom.tools for bom in boms]),
             "component": {"type": "application", "bom-ref": root, "name": name},
         },
         "components": [*modules.values(), *third_party.values()],
@@ -311,6 +256,7 @@ def resolve_spec(boms: list[ModuleBom], requested: str) -> str:
 
 
 MISSING_POLICIES = ("fail", "warn")
+BOOLEANS = ("true", "false")
 
 
 @dataclass
@@ -324,14 +270,28 @@ class Request:
     missing_policy: str
     output: str
     report: str
+    discover_subprojects: bool = True
 
 
-def check_gaps(gaps: list[str], top: str, policy: str) -> None:
-    """Fail on, or warn of, required modules whose BOM did not merge."""
+def check_gaps(
+    gaps: list[str], top: str, policy: str, implicit: list[str] | None = None
+) -> None:
+    """Fail on, or warn of, required modules whose BOM did not merge.
+
+    ``implicit`` names the modules Maven 4 found itself; the failure
+    points at merge_discover_subprojects when it names one.
+    """
     names = [relative(path, top) for path in gaps]
     if not names:
         return
     if policy == "fail":
+        hint = ""
+        if set(gaps) & set(implicit or []):
+            hint = (
+                " Maven 4 finds some of these itself; if the build ran with"
+                + " maven.project.discoverSubprojects=false, set"
+                + " merge_discover_subprojects to 'false'."
+            )
         raise MergeError(
             f"{len(names)} reactor module{'' if len(names) == 1 else 's'} left"
             + " no BOM to merge, so the document would miss"
@@ -339,6 +299,7 @@ def check_gaps(gaps: list[str], top: str, policy: str) -> None:
             + f" {', '.join(names)}."
             + " Bind cyclonedx-maven-plugin makeBom in every module, or set"
             + " merge_missing_policy to 'warn' to merge the rest."
+            + hint
         )
     for name in names:
         warn(f"The reactor module {name} left no BOM to merge.")
@@ -347,7 +308,7 @@ def check_gaps(gaps: list[str], top: str, policy: str) -> None:
 def run(request: Request) -> None:
     """Merge the reactor's module BOMs, or raise MergeError."""
     top = request.top
-    found = discover(top, request.pom)
+    found = discover(top, request.pom, request.discover_subprojects)
     if not found.boms:
         reason = (
             "Merge mode found no target/bom.json in a reactor module under"
@@ -361,7 +322,7 @@ def run(request: Request) -> None:
             if skipped:
                 reason += f" {len(skipped)} BOMs were skipped because {why}."
         raise MergeError(reason)
-    check_gaps(found.gaps, top, request.missing_policy)
+    check_gaps(found.gaps, top, request.missing_policy, found.implicit)
     boms = [load(path, relative(path, top)) for path in found.boms]
     spec = resolve_spec(boms, request.spec_version)
     merged = merge(boms, request.root_name)
@@ -408,7 +369,9 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument(
         "--missing-policy", choices=MISSING_POLICIES, default="fail"
     )
+    _ = parser.add_argument("--discover-subprojects", choices=BOOLEANS, default="true")
     arguments = parser.parse_args(argv)
+    discover_subprojects = cast("str", arguments.discover_subprojects) == "true"
     try:
         run(
             Request(
@@ -419,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
                 missing_policy=cast("str", arguments.missing_policy),
                 output=cast("str", arguments.output),
                 report=cast("str", arguments.report),
+                discover_subprojects=discover_subprojects,
             )
         )
     except (MergeError, ReactorError) as error:

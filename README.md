@@ -494,22 +494,23 @@ to 3.15.
 
 <!-- markdownlint-disable MD013 -->
 
-| Name                    | Required | Default             | Description                                                                                                        |
-| ----------------------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| backend                 | False    | `syft`              | SBOM generation backend: `syft`, `cyclonedx` or `python`                                                           |
-| mode                    | False    | `directory`         | What to describe: `directory` (`path_prefix`), `image` or `merge`; see [merge mode](#maven-module-boms-merge-mode) |
-| path_prefix             | False    | `.`                 | Project directory; must resolve within the workspace                                                               |
-| image_archive_directory | False    | `''`                | Image mode: directory of docker archives, one image per `*.tar` file                                               |
-| sbom_format             | False    | `auto`              | SBOM output format: `auto`, `json`, `xml`, or `both`; `auto` is `json` in merge mode and `both` otherwise          |
-| sbom_spec_version       | False    | `auto`              | CycloneDX specification version to use; `auto` is the module BOMs' own in merge mode and `1.5` otherwise           |
-| filename_prefix         | False    | `sbom-cyclonedx`    | Base filename for SBOM output (without extension)                                                                  |
-| output_directory        | False    | `.`                 | SBOM report directory, within workspace or runner temp                                                             |
-| include_dev             | False    | `false`             | Include development dependencies in SBOM; see [scoping](#development-dependency-scoping)                           |
-| fail_on_error           | False    | `true`              | Fail the action if SBOM generation encounters errors                                                               |
-| syft_version            | False    | `''`                | Syft version to download (defaults to the installer's pinned version)                                              |
-| merge_root_name         | False    | `github.repository` | Merge mode: name of the merged document's root, `reactor:<name>`                                                   |
-| merge_pom_file          | False    | `pom.xml`           | Merge mode: reactor POM naming the modules to merge, relative to `path_prefix`                                     |
-| merge_missing_policy    | False    | `fail`              | Merge mode: `fail` or `warn` when a required reactor module left no BOM to merge                                   |
+| Name                       | Required | Default             | Description                                                                                                        |
+| -------------------------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| backend                    | False    | `syft`              | SBOM generation backend: `syft`, `cyclonedx` or `python`                                                           |
+| mode                       | False    | `directory`         | What to describe: `directory` (`path_prefix`), `image` or `merge`; see [merge mode](#maven-module-boms-merge-mode) |
+| path_prefix                | False    | `.`                 | Project directory; must resolve within the workspace                                                               |
+| image_archive_directory    | False    | `''`                | Image mode: directory of docker archives, one image per `*.tar` file                                               |
+| sbom_format                | False    | `auto`              | SBOM output format: `auto`, `json`, `xml`, or `both`; `auto` is `json` in merge mode and `both` otherwise          |
+| sbom_spec_version          | False    | `auto`              | CycloneDX specification version to use; `auto` is the module BOMs' own in merge mode and `1.5` otherwise           |
+| filename_prefix            | False    | `sbom-cyclonedx`    | Base filename for SBOM output (without extension)                                                                  |
+| output_directory           | False    | `.`                 | SBOM report directory, within workspace or runner temp                                                             |
+| include_dev                | False    | `false`             | Include development dependencies in SBOM; see [scoping](#development-dependency-scoping)                           |
+| fail_on_error              | False    | `true`              | Fail the action if SBOM generation encounters errors                                                               |
+| syft_version               | False    | `''`                | Syft version to download (defaults to the installer's pinned version)                                              |
+| merge_root_name            | False    | `github.repository` | Merge mode: name of the merged document's root, `reactor:<name>`                                                   |
+| merge_pom_file             | False    | `pom.xml`           | Merge mode: reactor POM naming the modules to merge, relative to `path_prefix`                                     |
+| merge_missing_policy       | False    | `fail`              | Merge mode: `fail` or `warn` when a required reactor module left no BOM to merge                                   |
+| merge_discover_subprojects | False    | `true`              | Merge mode: `false` when the build ran with `maven.project.discoverSubprojects=false`                              |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1571,6 +1572,13 @@ directory or by POM file, and finds each module's `target/bom.json`.
 Maven 4 gives a `pom`-packaged POM of a model later than 4.0.0 that
 carries neither list its direct subdirectories holding a `pom.xml`,
 and the merge follows those too; an empty `<subprojects/>` lists none.
+A build that turns that discovery off with the user property
+`maven.project.discoverSubprojects=false`, which Maven honours from
+4.0.0-rc-7, needs `merge_discover_subprojects: false`, and the merge
+then follows listed modules alone. The merge does not read the
+property itself, from `.mvn/maven.config`,
+`.mvn/maven-user.properties`, a POM or anywhere else, since which of
+those a build honours depends on its Maven version.
 As Maven does, it reads a backslash in a module path or a
 `relativePath` as a separator. It parses the POMs without running
 Maven, so a module path holding a `${...}` property, a POM that is
