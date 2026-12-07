@@ -21,3 +21,34 @@ updates:
       exclude:
         - "lfreleng-actions/*"
     open-pull-requests-limit: 15
+
+  # The tool versions action.yaml uses when their inputs are empty.
+  # Each manifest under tools/ exists only to carry those pins; the
+  # action reads them at run time, so a bump needs no other commit.
+  # Major releases are wanted: CI fails on one that breaks a backend.
+  - package-ecosystem: "uv"
+    directory: "/tools/python"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "Chore(tools)"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "maven"
+    directory: "/tools/maven"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "Chore(tools)"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "gradle"
+    directory: "/tools/gradle"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "Chore(tools)"
+    cooldown:
+      default-days: 7

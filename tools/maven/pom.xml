@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-License-Identifier: Apache-2.0
+SPDX-FileCopyrightText: 2026 The Linux Foundation
+-->
+<!--
+The cyclonedx-maven-plugin release the cyclonedx backend runs when the
+maven_plugin_version input is empty. Nothing builds this project:
+Dependabot's maven ecosystem updates the property, and action.yaml
+reads it at run time. Keep the property on one line.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>org.lfreleng.actions.sbom</groupId>
+  <artifactId>sbom-action-maven-tools</artifactId>
+  <version>0</version>
+  <packaging>pom</packaging>
+
+  <properties>
+    <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
+  </properties>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.cyclonedx</groupId>
+        <artifactId>cyclonedx-maven-plugin</artifactId>
+        <version>${cyclonedx-maven-plugin.version}</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>

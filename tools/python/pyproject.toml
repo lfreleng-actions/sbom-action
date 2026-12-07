@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Linux Foundation
+
+# The cyclonedx-bom release the python backend installs when the
+# cyclonedx_py_version input is empty. uv.lock beside it pins the whole
+# dependency tree with hashes, and Dependabot's uv ecosystem keeps both
+# current. Relock with 'uv lock' after any edit here.
+[project]
+name = "sbom-action-python-tools"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["cyclonedx-bom==7.5.0"]
+
+[tool.uv]
+package = false
