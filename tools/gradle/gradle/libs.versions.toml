@@ -6,7 +6,7 @@
 # Dependabot's gradle ecosystem updates the version, and action.yaml
 # reads it at run time. Keep it on one line.
 [versions]
-cyclonedx-gradle-plugin = "3.4.1"
+cyclonedx-gradle-plugin = "3.6.1"
 
 [plugins]
 cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx-gradle-plugin" }
