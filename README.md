@@ -459,7 +459,10 @@ output `cyclonedx-cli`, as prebuilt release binaries checked against
 the SHA-256 digests in its pinned manifest. It never falls back to
 compiling them from source, so a runner platform without a prebuilt
 binary fails. `cyclonedx-cli` is a self-contained .NET binary of
-about 80 MB; `sbom_format: json` skips it. Runners need egress to
+about 80 MB; `sbom_format: json` skips it. The first of each on
+`PATH` has to report the version the binary install-action wrote
+reports, so an older copy earlier on `PATH` fails the run rather than
+generating. Runners need egress to
 GitHub release assets, to the crates.io index and download hosts
 (`index.crates.io`, `static.crates.io`) or the registries the project
 resolves against, and to the `rustup` distribution host where the
@@ -468,9 +471,11 @@ project's toolchain is not installed yet.
 The `python` backend installs Python with `actions/setup-python`
 (`python_version`, default `3.12`), leaving the job's own Python and
 `PATH` as they were. It then installs the package manager — the latest
-release, which reads the newest lock formats — and `cyclonedx-bom` from
-PyPI, so runners need egress to `pypi.org` and
-`files.pythonhosted.org`, or the index `PIP_INDEX_URL` names. The
+release, which reads the newest lock formats — from PyPI, and
+`cyclonedx-bom` with uv, which `taiki-e/install-action` fetches from
+GitHub release assets. Runners need egress to those, to `pypi.org`
+and to `files.pythonhosted.org`, or to the index `PIP_INDEX_URL`
+names for the package manager. The
 project's dependencies resolve against the indexes the project or
 caller configures. The action never downloads a Python of its own; see
 below. The organisation's shared harden-runner allow-list carries each
@@ -528,13 +533,13 @@ surfaces regardless of the backend in use.
 | untrusted_checkout        | False    | `auto`    | Is the checkout untrusted: `auto`, `true` or `false`                                                                        |
 | java_version              | False    | `21`      | JDK version for the cyclonedx backend                                                                                       |
 | java_distribution         | False    | `temurin` | JDK distribution for the cyclonedx backend                                                                                  |
-| maven_plugin_version      | False    | `2.9.3`   | `cyclonedx-maven-plugin` version; `2.8.0` or newer                                                                          |
+| maven_plugin_version      | False    | `''`      | `cyclonedx-maven-plugin` version; `2.8.0` or newer; empty uses the [pinned version](#tool-versions)                         |
 | maven_args                | False    | `''`      | Extra arguments appended to the Maven call, split on whitespace                                                             |
-| gradle_plugin_version     | False    | `3.4.1`   | `cyclonedx-gradle-plugin` version; `3.0.0` or newer                                                                         |
+| gradle_plugin_version     | False    | `''`      | `cyclonedx-gradle-plugin` version; `3.0.0` or newer; empty uses the [pinned version](#tool-versions)                        |
 | gradle_version            | False    | `''`      | Gradle version the project uses; empty asks the build tool                                                                  |
 | gradle_args               | False    | `''`      | Extra arguments appended to the Gradle call, split on whitespace                                                            |
-| cargo_cyclonedx_version   | False    | `0.5.9`   | `cargo-cyclonedx` version; `0.5.5` or newer                                                                                 |
-| cyclonedx_cli_version     | False    | `0.33.1`  | `cyclonedx-cli` version; writes the XML document for Cargo                                                                  |
+| cargo_cyclonedx_version   | False    | `''`      | `cargo-cyclonedx` version; `0.5.5` or newer; empty uses the [pinned version](#tool-versions)                                |
+| cyclonedx_cli_version     | False    | `''`      | `cyclonedx-cli` version; writes the XML document for Cargo; empty uses the [pinned version](#tool-versions)                 |
 | cargo_target              | False    | `all`     | Cargo: `all` targets, or one target triple to describe                                                                      |
 | cargo_features            | False    | `''`      | Cargo: features to activate, separated by whitespace or commas; `package/feature` allowed                                   |
 | cargo_all_features        | False    | `false`   | Cargo: activate all features (`--all-features`)                                                                             |
@@ -542,7 +547,7 @@ surfaces regardless of the backend in use.
 | cargo_working_directory   | False    | `''`      | Cargo: directory to run Cargo from, `path_prefix` or beneath it; empty runs it from `path_prefix`                           |
 | cargo_version             | False    | `''`      | Cargo: SemVer 2.0 release version to describe in place of every member's `0.0.0`; empty describes the checkout as committed |
 | python_version            | False    | `3.12`    | Python for the python backend's tools and environment, and for merge mode; `3.11` or newer                                  |
-| cyclonedx_py_version      | False    | `7.5.0`   | `cyclonedx-bom` (`cyclonedx-py`) version for the python backend; `4.0.0` or newer                                           |
+| cyclonedx_py_version      | False    | `''`      | `cyclonedx-bom` (`cyclonedx-py`) version, python backend; `4.0.0` or newer; empty uses the [pinned version](#tool-versions) |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -1079,11 +1084,17 @@ the same graph and serial number.
 **Environment.** Three virtual environments under `RUNNER_TEMP` keep
 the parts apart: one for the package manager and an up-to-date pip, one
 for `cyclonedx-bom`, and one for the project's dependencies, created
-without pip so that it holds those and nothing else. The first two
-install with `pip --prefer-binary`: their contents never reach the
+without pip so that it holds those and nothing else. The first
+installs with `pip --prefer-binary`: its contents never reach the
 SBOM, so pip takes the newest release with a wheel for the job's
 Python over a newer release published as source alone, which would
-need C headers to build. The project's own install follows its
+need C headers to build. The second comes from uv: `uv sync --frozen`
+from the action's `tools/python/uv.lock`, which pins `cyclonedx-bom`
+and its whole dependency tree with hashes, or `uv pip install` of the
+release `cyclonedx_py_version` names. uv runs with `--no-config` and
+without any `UV_*` variable from the caller, so neither a uv
+configuration file nor the job's environment changes what it
+installs. The project's own install follows its
 manager and lock file unchanged. Every module the
 action runs with `python -m` runs isolated (`python -I`), so a
 checkout carrying `venv.py` or `pip.py` cannot replace the module it
@@ -1109,6 +1120,35 @@ variables listed under [Cargo specifics](#cargo-specifics), and without
 `POETRY_PYPI_TOKEN_<NAME>`. Index settings such as `PIP_INDEX_URL`
 stay, since resolution may need them. The same caveat holds: defence
 in depth, not a boundary.
+
+### Tool versions
+
+Five inputs default to empty, which selects a version this repository
+pins where Dependabot updates it. Each bump arrives as one Dependabot
+pull request, and the action reads the new pin at run time, so nothing
+else needs changing.
+
+<!-- markdownlint-disable MD013 -->
+
+| Input                     | Tool                      | Pinned in                                     | Updated by                  |
+| ------------------------- | ------------------------- | --------------------------------------------- | --------------------------- |
+| `maven_plugin_version`    | `cyclonedx-maven-plugin`  | `tools/maven/pom.xml`                         | Dependabot `maven`          |
+| `gradle_plugin_version`   | `cyclonedx-gradle-plugin` | `tools/gradle/gradle/libs.versions.toml`      | Dependabot `gradle`         |
+| `cyclonedx_py_version`    | `cyclonedx-bom`           | `tools/python/uv.lock`, with its dependencies | Dependabot `uv`             |
+| `cargo_cyclonedx_version` | `cargo-cyclonedx`         | The pinned `taiki-e/install-action` release   | Dependabot `github-actions` |
+| `cyclonedx_cli_version`   | `cyclonedx-cli`           | The pinned `taiki-e/install-action` release   | Dependabot `github-actions` |
+
+<!-- markdownlint-enable MD013 -->
+
+The run logs the version it resolved. A version read from a manifest
+under `tools/` meets the same checks and floor as one a caller passes:
+a damaged manifest fails validation by name. For the Cargo tools,
+the action checks that each binary answers `--version`, and logs and
+uses the version it reports.
+
+A caller can still pin any version through the input, at or above its
+floor: a `cyclonedx_py_version` installs that release of
+`cyclonedx-bom` with `uv pip install` instead of the locked tree.
 
 ## Verification After Generation
 
@@ -1769,8 +1809,8 @@ when the audit fails:
 <!-- markdownlint-disable MD013 -->
 
 1. **Input Validation**: Validates backend, mode, format, boolean flags, specification version, filename prefix, and the `java_version`, `java_distribution`, `maven_plugin_version`, `gradle_plugin_version`, `gradle_version`, `dependency_manager`, `untrusted_checkout`, `cargo_cyclonedx_version`, `cyclonedx_cli_version`, `cargo_target`, `cargo_features`, `cargo_all_features`, `cargo_no_default_features`, `cargo_version`, `python_version` and `cyclonedx_py_version` inputs against restricted value sets before use, including that a declared `dependency_manager` belongs to the selected backend; verifies the project directory exists, or in image mode the archive directory, and that any `cargo_working_directory` lies within the project directory on a run that drives Cargo; and rejects image mode with any backend but `syft` and an archive directory set without image mode. In merge mode it requires `backend: cyclonedx` and a Maven `dependency_manager`, rejects `maven_args`, `include_dev: true` and any format but JSON, and resolves `auto` for `sbom_format` and `sbom_spec_version`. `maven_args` and `gradle_args` are **not** constrained this way — the action splits each on whitespace and rejects them solely for selecting an alternate project or overriding action-owned properties, leaving them trusted input (see [Inputs](#inputs)). For the `cyclonedx` and `python` backends this step also resolves the trust decision and the build system or package manager, failing fast on a project it cannot drive before installing any toolchain; for `cyclonedx` it skips a Gradle version below the plugin's floor where the caller supplied one, and for Cargo requires `cargo` on `PATH` and a specification version `cargo-cyclonedx` can write
-2. **Toolchain Setup**: For the `syft` backend, fetches the syft binary via the pinned `anchore/sbom-action/download-syft` helper action. For the `cyclonedx` backend, installs a JDK via the pinned `actions/setup-java` for Maven and Gradle, or for Cargo installs `cargo-cyclonedx` (and `cyclonedx-cli` for XML output) via the pinned `taiki-e/install-action`. For the `python` backend, installs Python via the pinned `actions/setup-python` without changing the job's environment. The selected backend and build tool guard each step, so none costs anything when unused
-3. **SBOM Generation**: A single step dispatches on the backend, and the `cyclonedx` backend dispatches again on the build system. The `syft` backend runs one scan emitting the requested CycloneDX formats (`format@version=path` syntax). For Maven, the action invokes `cyclonedx-maven-plugin`'s `makeAggregateBom` goal directly, writing into the resolved output directory. For Gradle, an init script applies `cyclonedx-gradle-plugin` and runs `cyclonedxBom`, configuring the task destinations once Gradle finishes evaluating the consumer's build scripts, so that a consumer's own configuration cannot displace them. For Cargo, the action checks the lockfile with `cargo metadata --locked`, writes any `cargo_version` over the members' `0.0.0` placeholder in place and restores the files afterwards, runs `cargo-cyclonedx` under a scrubbed environment, merges the per-member documents of a workspace with `jq`, and converts the result to XML with `cyclonedx-cli` where requested. For Python, the action installs the package manager and `cyclonedx-bom` into environments of their own, checks the lock, installs the project's dependencies into a third environment, anchors the root on the project's `[project]` table, runs `cyclonedx-py environment` against that environment once, then gives every component the edges whose declaration applies, checks the result against the schema and writes both formats from that one document. In every case the JSON document always gets generated internally to compute the component count. In merge mode the step instead runs the `scripts.maven_merge` module from the action directory on the interpreter `actions/setup-python` provides, which merges the module BOMs under `path_prefix` into the JSON document. In image mode the step instead checks every archive against the contract, then runs one syft scan per archive (`docker-archive:` source, `--source-name` set to the image reference, or the label for an untagged image), verifies each document, and writes the manifest
+2. **Toolchain Setup**: For the `syft` backend, fetches the syft binary via the pinned `anchore/sbom-action/download-syft` helper action. For the `cyclonedx` backend, installs a JDK via the pinned `actions/setup-java` for Maven and Gradle, or for Cargo installs `cargo-cyclonedx` (and `cyclonedx-cli` for XML output) via the pinned `taiki-e/install-action`. For the `python` backend, installs Python via the pinned `actions/setup-python` without changing the job's environment, and uv via the pinned `taiki-e/install-action`. The selected backend and build tool guard each step, so none costs anything when unused
+3. **SBOM Generation**: A single step dispatches on the backend, and the `cyclonedx` backend dispatches again on the build system. The `syft` backend runs one scan emitting the requested CycloneDX formats (`format@version=path` syntax). For Maven, the action invokes `cyclonedx-maven-plugin`'s `makeAggregateBom` goal directly, writing into the resolved output directory. For Gradle, an init script applies `cyclonedx-gradle-plugin` and runs `cyclonedxBom`, configuring the task destinations once Gradle finishes evaluating the consumer's build scripts, so that a consumer's own configuration cannot displace them. For Cargo, the action checks the lockfile with `cargo metadata --locked`, writes any `cargo_version` over the members' `0.0.0` placeholder in place and restores the files afterwards, runs `cargo-cyclonedx` under a scrubbed environment, merges the per-member documents of a workspace with `jq`, and converts the result to XML with `cyclonedx-cli` where requested. For Python, the action installs the package manager with pip, and `cyclonedx-bom` with uv, into environments of their own, checks the lock, installs the project's dependencies into a third environment, anchors the root on the project's `[project]` table, runs `cyclonedx-py environment` against that environment once, then gives every component the edges whose declaration applies, checks the result against the schema and writes both formats from that one document. In every case the JSON document always gets generated internally to compute the component count. In merge mode the step instead runs the `scripts.maven_merge` module from the action directory on the interpreter `actions/setup-python` provides, which merges the module BOMs under `path_prefix` into the JSON document. In image mode the step instead checks every archive against the contract, then runs one syft scan per archive (`docker-archive:` source, `--source-name` set to the image reference, or the label for an untagged image), verifies each document, and writes the manifest
 4. **Outputs and Summary**: Emits output paths for the requested formats, the component count, the build tool used, and a step summary, which for Cargo names the feature selection and any `cargo_version`; in image mode, the image count, manifest, its path, and the list of files written
 
 <!-- markdownlint-enable MD013 -->

@@ -136,9 +136,9 @@ inputs:
     default: "temurin"
   maven_plugin_version:
     # yamllint disable-line rule:line-length
-    description: "cyclonedx-maven-plugin version; 2.8.0 or newer"
+    description: "cyclonedx-maven-plugin version; 2.8.0 or newer; empty uses the version pinned in tools/maven/pom.xml"
     required: false
-    default: "2.9.3"
+    default: ""
   maven_args:
     # yamllint disable-line rule:line-length
     description: "Extra arguments appended to the Maven call, split on whitespace"
@@ -146,9 +146,9 @@ inputs:
     default: ""
   gradle_plugin_version:
     # yamllint disable-line rule:line-length
-    description: "cyclonedx-gradle-plugin version; 3.0.0 or newer"
+    description: "cyclonedx-gradle-plugin version; 3.0.0 or newer; empty uses the version pinned in tools/gradle/gradle/libs.versions.toml"
     required: false
-    default: "3.4.1"
+    default: ""
   gradle_version:
     # yamllint disable-line rule:line-length
     description: "Gradle version the project uses; empty asks the build tool"
@@ -161,14 +161,14 @@ inputs:
     default: ""
   cargo_cyclonedx_version:
     # yamllint disable-line rule:line-length
-    description: "cargo-cyclonedx version for Cargo projects; 0.5.5 or newer"
+    description: "cargo-cyclonedx version for Cargo projects; 0.5.5 or newer; empty uses the version the pinned taiki-e/install-action release records"
     required: false
-    default: "0.5.9"
+    default: ""
   cyclonedx_cli_version:
     # yamllint disable-line rule:line-length
-    description: "cyclonedx-cli version; writes XML for Cargo projects"
+    description: "cyclonedx-cli version; writes XML for Cargo projects; empty uses the version the pinned taiki-e/install-action release records"
     required: false
-    default: "0.33.1"
+    default: ""
   cargo_target:
     # yamllint disable-line rule:line-length
     description: "Cargo projects: 'all' targets, or one target triple to describe"
@@ -230,9 +230,9 @@ inputs:
     default: "3.12"
   cyclonedx_py_version:
     # yamllint disable-line rule:line-length
-    description: "cyclonedx-bom version for the python backend; 4.0.0 or newer"
+    description: "cyclonedx-bom version for the python backend; 4.0.0 or newer; empty uses the version pinned in tools/python/uv.lock"
     required: false
-    default: "7.5.0"
+    default: ""
 
 outputs:
   sbom_json_path:
@@ -534,12 +534,52 @@ runs:
             echo "Allowed characters: A-Z a-z 0-9 . _ -"
             exit 1 ;;
         esac
+        # An empty tool version input takes the version pinned in a
+        # manifest under tools/, which Dependabot keeps current. The pin
+        # has to match exactly once, and then meets the same checks an
+        # input would, so a damaged manifest fails here and by name.
+        # Arguments: the input, the manifest under tools/, and the
+        # command that prints the pin from the manifest named last.
+        pinned_version() {
+          local input="$1" manifest="$2" found
+          shift 2
+          if ! found="$("$@" "${GITHUB_ACTION_PATH}/tools/${manifest}")" \
+            || [ -z "${found}" ] || [[ "${found}" == *$'\n'* ]]; then
+            echo "Error: tools/${manifest} pins no single ${input} ❌" >&2
+            return 1
+          fi
+          echo "${input}: ${found}, pinned in tools/${manifest}" >&2
+          printf '%s\n' "${found}"
+        }
+        maven_plugin_version="${INPUT_MAVEN_PLUGIN_VERSION}"
+        if [ -z "${maven_plugin_version}" ]; then
+          pin='cyclonedx-maven-plugin\.version'
+          pin="s#^ *<${pin}>([^<]*)</${pin}> *\$#\\1#p"
+          maven_plugin_version="$(pinned_version maven_plugin_version \
+            maven/pom.xml sed -n -E "${pin}")" || exit 1
+        fi
+        gradle_plugin_version="${INPUT_GRADLE_PLUGIN_VERSION}"
+        if [ -z "${gradle_plugin_version}" ]; then
+          gradle_plugin_version="$(pinned_version gradle_plugin_version \
+            gradle/gradle/libs.versions.toml sed -n -E \
+            's#^ *cyclonedx-gradle-plugin *= *"([^"]*)" *$#\1#p')" \
+            || exit 1
+        fi
+        # uv.lock names each package on the line before its version
+        cyclonedx_py_version="${INPUT_CYCLONEDX_PY_VERSION}"
+        if [ -z "${cyclonedx_py_version}" ]; then
+          cyclonedx_py_version="$(pinned_version cyclonedx_py_version \
+            python/uv.lock awk 'found && $1 == "version" {
+                gsub(/"/, "", $3); print $3 }
+              { found = ($0 == "name = \"cyclonedx-bom\"") }')" \
+            || exit 1
+        fi
         # The cyclonedx backend interpolates these into a Maven goal
         # coordinate and a setup-java invocation, so both get the same
         # whole-string glob treatment as the values above. Validated
         # unconditionally: a caller that mistypes them while on the
         # syft backend should still hear about it
-        case "${INPUT_MAVEN_PLUGIN_VERSION}" in
+        case "${maven_plugin_version}" in
           *[!0-9.]*|''|.*|*.|*..*)
             echo "Error: invalid maven_plugin_version ❌"
             echo "Expected a version such as 2.9.3"
@@ -555,7 +595,7 @@ runs:
         # guarantee that it leaves the tree untouched. Verified with
         # help:describe against 2.7.5 and 2.8.0.
         maven_plugin_minimum="2.8.0"
-        oldest="$(printf '%s\n%s\n' "${INPUT_MAVEN_PLUGIN_VERSION}" \
+        oldest="$(printf '%s\n%s\n' "${maven_plugin_version}" \
           "${maven_plugin_minimum}" | sort -V | head -1)"
         if [ "${oldest}" != "${maven_plugin_minimum}" ]; then
           echo "Error: maven_plugin_version is too old ❌"
@@ -578,7 +618,7 @@ runs:
         esac
         # Same treatment for the Gradle plugin coordinate, which reaches
         # an init script this action writes.
-        case "${INPUT_GRADLE_PLUGIN_VERSION}" in
+        case "${gradle_plugin_version}" in
           *[!0-9.]*|''|.*|*.|*..*)
             echo "Error: invalid gradle_plugin_version ❌"
             echo "Expected a version such as 3.4.1"
@@ -591,7 +631,7 @@ runs:
         # action asks for may not exist there. Verified against the
         # plugin's own compatibility table.
         gradle_plugin_minimum="3.0.0"
-        oldest="$(printf '%s\n%s\n' "${INPUT_GRADLE_PLUGIN_VERSION}" \
+        oldest="$(printf '%s\n%s\n' "${gradle_plugin_version}" \
           "${gradle_plugin_minimum}" | sort -V | head -1)"
         if [ "${oldest}" != "${gradle_plugin_minimum}" ]; then
           echo "Error: gradle_plugin_version is too old ❌"
@@ -681,8 +721,11 @@ runs:
         # The Cargo tool versions reach taiki-e/install-action as
         # tool@version specifications, and cargo_target reaches the
         # command line, so all three get the whole-string treatment.
+        # An empty tool version leaves the choice to install-action,
+        # which installs the release its pinned manifest records.
         case "${INPUT_CARGO_CYCLONEDX_VERSION}" in
-          *[!0-9.]*|''|.*|*.|*..*)
+          '') ;;
+          *[!0-9.]*|.*|*.|*..*)
             echo "Error: invalid cargo_cyclonedx_version ❌"
             echo "Expected a version such as 0.5.9"
             exit 1 ;;
@@ -693,14 +736,16 @@ runs:
         cargo_cyclonedx_minimum="0.5.5"
         oldest="$(printf '%s\n%s\n' "${INPUT_CARGO_CYCLONEDX_VERSION}" \
           "${cargo_cyclonedx_minimum}" | sort -V | head -1)"
-        if [ "${oldest}" != "${cargo_cyclonedx_minimum}" ]; then
+        if [ -n "${INPUT_CARGO_CYCLONEDX_VERSION}" ] && \
+          [ "${oldest}" != "${cargo_cyclonedx_minimum}" ]; then
           echo "Error: cargo_cyclonedx_version is too old ❌"
           echo "Minimum supported: ${cargo_cyclonedx_minimum}"
           echo "Earlier releases lack --no-build-deps"
           exit 1
         fi
         case "${INPUT_CYCLONEDX_CLI_VERSION}" in
-          *[!0-9.]*|''|.*|*.|*..*)
+          '') ;;
+          *[!0-9.]*|.*|*.|*..*)
             echo "Error: invalid cyclonedx_cli_version ❌"
             echo "Expected a version such as 0.33.1"
             exit 1 ;;
@@ -782,7 +827,7 @@ runs:
           echo "Earlier releases are end of life"
           exit 1
         fi
-        case "${INPUT_CYCLONEDX_PY_VERSION}" in
+        case "${cyclonedx_py_version}" in
           *[!0-9.]*|''|.*|*.|*..*)
             echo "Error: invalid cyclonedx_py_version ❌"
             echo "Expected a version such as 7.5.0"
@@ -793,7 +838,7 @@ runs:
         # --of. Earlier releases have none of it. Verified against the
         # help output of 4.0.0, 5.0.0, 6.0.0 and 7.5.0.
         cyclonedx_py_minimum="4.0.0"
-        oldest="$(printf '%s\n%s\n' "${INPUT_CYCLONEDX_PY_VERSION}" \
+        oldest="$(printf '%s\n%s\n' "${cyclonedx_py_version}" \
           "${cyclonedx_py_minimum}" | sort -V | head -1)"
         if [ "${oldest}" != "${cyclonedx_py_minimum}" ]; then
           echo "Error: cyclonedx_py_version is too old ❌"
@@ -801,6 +846,11 @@ runs:
           echo "Earlier releases lack the 'environment' subcommand"
           exit 1
         fi
+        {
+          echo "maven_plugin_version=${maven_plugin_version}"
+          echo "gradle_plugin_version=${gradle_plugin_version}"
+          echo "cyclonedx_py_version=${cyclonedx_py_version}"
+        } >> "$GITHUB_OUTPUT"
         workspace="$(realpath -- "${GITHUB_WORKSPACE}")"
         # path_prefix plays no part in image mode, so it is neither
         # resolved nor checked there: a stale or absent value must not
@@ -1228,16 +1278,23 @@ runs:
         echo "dependency_manager=${dependency_manager}" >> "$GITHUB_OUTPUT"
 
         # The tools a Cargo run installs, as taiki-e/install-action
-        # tool specifications. cyclonedx-cli writes the XML document,
-        # so a JSON-only run does without it.
+        # tool specifications; a tool without a version gets the one
+        # install-action records. cyclonedx-cli writes the XML
+        # document, so a JSON-only run does without it.
         cargo_tools=""
         if [ "${dependency_manager}" = "cargo" ]; then
-          cargo_tools="cargo-cyclonedx@${INPUT_CARGO_CYCLONEDX_VERSION}"
+          cargo_tools="cargo-cyclonedx"
+          cargo_tools+="${INPUT_CARGO_CYCLONEDX_VERSION:+@${INPUT_CARGO_CYCLONEDX_VERSION}}"
           if [ "${sbom_format}" != "json" ]; then
-            cargo_tools="${cargo_tools},cyclonedx@${INPUT_CYCLONEDX_CLI_VERSION}"
+            cargo_tools+=",cyclonedx"
+            cargo_tools+="${INPUT_CYCLONEDX_CLI_VERSION:+@${INPUT_CYCLONEDX_CLI_VERSION}}"
           fi
         fi
         echo "cargo_tools=${cargo_tools}" >> "$GITHUB_OUTPUT"
+        # Generation applies the floor to the release install-action
+        # chose when the input left the choice to it
+        echo "cargo_cyclonedx_minimum=${cargo_cyclonedx_minimum}" \
+          >> "$GITHUB_OUTPUT"
 
         # Now that the build tool is known, a supplied Gradle version
         # settles the plugin's floor here, before the JDK download
@@ -1298,7 +1355,7 @@ runs:
               "${INPUT_GRADLE_VERSION} is older than" \
               "${gradle_minimum}, required by" \
               "cyclonedx-gradle-plugin" \
-              "${INPUT_GRADLE_PLUGIN_VERSION} on JDK" \
+              "${gradle_plugin_version} on JDK" \
               "${INPUT_JAVA_VERSION}"
             skipped="true"
             skip_reason="gradle-too-old"
@@ -1355,6 +1412,42 @@ runs:
         tool: ${{ steps.validate.outputs.cargo_tools }}
         fallback: none
 
+    # The binaries install-action wrote, found the way it chose their
+    # directory: cargo-cyclonedx, a Rust crate, beside cargo when cargo
+    # runs from CARGO_HOME and in install-action's own directory
+    # otherwise; cyclonedx-cli always in install-action's directory.
+    # Generation asks these for the version they report, so a binary
+    # earlier on PATH has to report the same one to be used.
+    - name: "Locate Cargo SBOM tools"
+      id: cargo_bins
+      # yamllint disable-line rule:line-length
+      if: ${{ inputs.backend == 'cyclonedx' && steps.validate.outputs.skipped != 'true' && steps.validate.outputs.dependency_manager == 'cargo' }}
+      shell: bash
+      env:
+        SBOM_FORMAT: ${{ steps.validate.outputs.sbom_format }}
+      run: |
+        # Locate Cargo SBOM tools
+        cdx_dir="${CARGO_HOME:-${HOME}/.cargo}/bin"
+        cargo_path="$(type -P cargo || true)"
+        if [ ! -e "${cdx_dir}" ] || \
+          [[ "${cargo_path}" != "${cdx_dir}/cargo"* ]]; then
+          cdx_dir="${HOME}/.install-action/bin"
+        fi
+        if [ ! -x "${cdx_dir}/cargo-cyclonedx" ]; then
+          echo "Error: install-action left no cargo-cyclonedx in" \
+            "${cdx_dir} ❌"
+          exit 1
+        fi
+        echo "cargo_cyclonedx=${cdx_dir}/cargo-cyclonedx" >> "$GITHUB_OUTPUT"
+        if [ "${SBOM_FORMAT}" != "json" ]; then
+          cli_dir="${HOME}/.install-action/bin"
+          if [ ! -x "${cli_dir}/cyclonedx" ]; then
+            echo "Error: install-action left no cyclonedx in ${cli_dir} ❌"
+            exit 1
+          fi
+          echo "cyclonedx_cli=${cli_dir}/cyclonedx" >> "$GITHUB_OUTPUT"
+        fi
+
     # The python backend creates its environments from this
     # interpreter, and merge mode runs its merge script on it.
     # update-environment is off so the caller's job keeps whatever
@@ -1369,6 +1462,42 @@ runs:
       with:
         python-version: ${{ inputs.python_version }}
         update-environment: false
+
+    # The python backend installs cyclonedx-bom with uv, from the same
+    # pinned install-action release as the Cargo tools, and with the
+    # same refusal to build from source.
+    - name: "Install uv"
+      # yamllint disable-line rule:line-length
+      if: ${{ inputs.backend == 'python' && steps.validate.outputs.skipped != 'true' }}
+      # yamllint disable-line rule:line-length
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83  # v2.90.11
+      with:
+        tool: uv
+        fallback: none
+
+    # Generation takes uv from the directory install-action wrote it
+    # to, not from PATH, where a uv the caller set up can come first.
+    # install-action puts a tool built from a Rust crate beside cargo
+    # when cargo runs from CARGO_HOME, and in its own directory
+    # otherwise.
+    - name: "Locate uv"
+      id: uv
+      # yamllint disable-line rule:line-length
+      if: ${{ inputs.backend == 'python' && steps.validate.outputs.skipped != 'true' }}
+      shell: bash
+      run: |
+        # Locate uv
+        uv_dir="${CARGO_HOME:-${HOME}/.cargo}/bin"
+        cargo_path="$(type -P cargo || true)"
+        if [ ! -e "${uv_dir}" ] || \
+          [[ "${cargo_path}" != "${uv_dir}/cargo"* ]]; then
+          uv_dir="${HOME}/.install-action/bin"
+        fi
+        if [ ! -x "${uv_dir}/uv" ]; then
+          echo "Error: install-action left no uv in ${uv_dir} ❌"
+          exit 1
+        fi
+        echo "path=${uv_dir}/uv" >> "$GITHUB_OUTPUT"
 
     - name: "Generate SBOM"
       id: generate
@@ -1395,7 +1524,8 @@ runs:
         OUTPUT_DIRECTORY: ${{ inputs.output_directory }}
         INCLUDE_DEV: ${{ inputs.include_dev }}
         FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
-        MAVEN_PLUGIN_VERSION: ${{ inputs.maven_plugin_version }}
+        # yamllint disable-line rule:line-length
+        MAVEN_PLUGIN_VERSION: ${{ steps.validate.outputs.maven_plugin_version }}
         # Shadowed, not merely avoided. Maven 3.9+ reads MAVEN_ARGS
         # from the environment and prepends it to every invocation, so
         # a value set at the caller's workflow or job level would
@@ -1410,7 +1540,8 @@ runs:
         # array, the reserved name would apply every caller argument
         # twice, running a positional goal coordinate twice over.
         INPUT_MAVEN_ARGS: ${{ inputs.maven_args }}
-        GRADLE_PLUGIN_VERSION: ${{ inputs.gradle_plugin_version }}
+        # yamllint disable-line rule:line-length
+        GRADLE_PLUGIN_VERSION: ${{ steps.validate.outputs.gradle_plugin_version }}
         GRADLE_VERSION: ${{ inputs.gradle_version }}
         # yamllint disable-line rule:line-length
         GRADLE_MINIMUM: ${{ steps.validate.outputs.gradle_minimum }}
@@ -1423,6 +1554,12 @@ runs:
         INPUT_GRADLE_ARGS: ${{ inputs.gradle_args }}
         CARGO_CYCLONEDX_VERSION: ${{ inputs.cargo_cyclonedx_version }}
         CYCLONEDX_CLI_VERSION: ${{ inputs.cyclonedx_cli_version }}
+        # yamllint disable-line rule:line-length
+        CARGO_CYCLONEDX_MINIMUM: ${{ steps.validate.outputs.cargo_cyclonedx_minimum }}
+        # yamllint disable-line rule:line-length
+        CARGO_CYCLONEDX_INSTALLED: ${{ steps.cargo_bins.outputs.cargo_cyclonedx }}
+        # yamllint disable-line rule:line-length
+        CYCLONEDX_CLI_INSTALLED: ${{ steps.cargo_bins.outputs.cyclonedx_cli }}
         CARGO_TARGET: ${{ inputs.cargo_target }}
         # The validated list, normalised to comma separation
         CARGO_FEATURES: ${{ steps.validate.outputs.cargo_features }}
@@ -1439,7 +1576,11 @@ runs:
         MERGE_MISSING_POLICY: ${{ inputs.merge_missing_policy }}
         # yamllint disable-line rule:line-length
         MERGE_DISCOVER_SUBPROJECTS: ${{ inputs.merge_discover_subprojects }}
-        CYCLONEDX_PY_VERSION: ${{ inputs.cyclonedx_py_version }}
+        # yamllint disable-line rule:line-length
+        CYCLONEDX_PY_VERSION: ${{ steps.validate.outputs.cyclonedx_py_version }}
+        # Empty when the version above is the one tools/python pins
+        INPUT_CYCLONEDX_PY_VERSION: ${{ inputs.cyclonedx_py_version }}
+        UV_CMD: ${{ steps.uv.outputs.path }}
         # Maps the include_dev input onto syft's JavaScript cataloger;
         # further per-ecosystem scoping options join here as syft
         # exposes them
@@ -3152,11 +3293,63 @@ runs:
                     "restored afterwards"
                 }
 
+                # The version a Cargo SBOM tool binary reports, in
+                # tool_reported; empty when it reports none
+                tool_version() {
+                  local name="$1" bin="$2"
+                  tool_reported=""
+                  [ -n "${bin}" ] && [ -x "${bin}" ] || return 0
+                  if [ "${name}" = "cargo-cyclonedx" ]; then
+                    tool_reported="$("${bin}" cyclonedx --version \
+                      2> /dev/null || true)"
+                    tool_reported="${tool_reported##* }"
+                  else
+                    tool_reported="$(DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+                      "${bin}" --version 2> /dev/null || true)"
+                    tool_reported="${tool_reported%%+*}"
+                  fi
+                  if ! [[ "${tool_reported}" =~ ^[0-9][0-9A-Za-z.+-]*$ ]]
+                  then
+                    tool_reported=""
+                  fi
+                }
+
+                # Sets tool_bin to the first binary named on PATH and
+                # tool_found to the version it reports, which has to be
+                # the one the binary install-action wrote reports, and
+                # the requested one when a version was requested.
+                # Sets backend_failure and returns non-zero otherwise.
+                find_tool() {
+                  local name="$1" command="$2" installed="$3"
+                  local requested="$4"
+                  tool_version "${name}" "${installed}"
+                  tool_found="${tool_reported}"
+                  if [ -z "${tool_found}" ]; then
+                    backend_failure="install-action provided no working"
+                    backend_failure+=" ${name}"
+                    return 1
+                  fi
+                  if [ -n "${requested}" ] && \
+                    [ "${tool_found}" != "${requested}" ]; then
+                    backend_failure="install-action provided ${name}"
+                    backend_failure+=" ${tool_found}, not ${requested}"
+                    return 1
+                  fi
+                  tool_bin="$(command -v "${command}" || true)"
+                  tool_version "${name}" "${tool_bin}"
+                  if [ "${tool_reported}" != "${tool_found}" ]; then
+                    backend_failure="${name} ${tool_found} is not the"
+                    backend_failure+=" first ${command} on PATH"
+                    return 1
+                  fi
+                }
+
                 # Sets backend_failure and returns non-zero on any
                 # failure; 'set -e' does not apply inside a function
                 # called as a condition, so every step checks itself.
                 cargo_generate() {
-                  local cdx_bin cli_bin reported ws_manifest lockfile
+                  local cdx_bin cli_bin ws_manifest lockfile
+                  local tool_bin tool_found tool_reported
                   local metadata project_manifest whole gen_name
                   local member produced count serial hex
                   local -a members=() docs=() feature_args=()
@@ -3166,34 +3359,35 @@ runs:
                   # cargo resolves a subcommand through aliases in the
                   # checkout's .cargo/config.toml and through PATH, so
                   # the name could reach a different program. The
-                  # version check proves this is the one installed.
-                  cdx_bin="$(command -v cargo-cyclonedx || true)"
-                  reported=""
-                  if [ -n "${cdx_bin}" ]; then
-                    reported="$("${cdx_bin}" cyclonedx --version \
-                      2> /dev/null || true)"
-                  fi
-                  if [ "${reported##* }" != "${CARGO_CYCLONEDX_VERSION}" ]
-                  then
-                    backend_failure="cargo-cyclonedx"
-                    backend_failure+=" ${CARGO_CYCLONEDX_VERSION}"
-                    backend_failure+=" is not on PATH"
+                  # binary first on PATH has to report the version the
+                  # one install-action wrote reports, so another
+                  # release earlier on PATH is refused rather than run,
+                  # and the floor applies to that version.
+                  if ! find_tool cargo-cyclonedx cargo-cyclonedx \
+                    "${CARGO_CYCLONEDX_INSTALLED}" \
+                    "${CARGO_CYCLONEDX_VERSION}"; then
                     return 1
                   fi
+                  cdx_bin="${tool_bin}"
+                  CARGO_CYCLONEDX_VERSION="${tool_found}"
+                  if [ "$(printf '%s\n%s\n' "${tool_found}" \
+                    "${CARGO_CYCLONEDX_MINIMUM}" | sort -V | head -1)" \
+                    != "${CARGO_CYCLONEDX_MINIMUM}" ]; then
+                    backend_failure="cargo-cyclonedx ${tool_found} is"
+                    backend_failure+=" older than"
+                    backend_failure+=" ${CARGO_CYCLONEDX_MINIMUM}"
+                    return 1
+                  fi
+                  echo "cargo-cyclonedx: ${CARGO_CYCLONEDX_VERSION}"
                   if [ "${SBOM_FORMAT}" != "json" ]; then
-                    cli_bin="$(command -v cyclonedx || true)"
-                    reported=""
-                    if [ -n "${cli_bin}" ]; then
-                      reported="$(DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
-                        "${cli_bin}" --version 2> /dev/null || true)"
-                    fi
-                    if [ "${reported%%+*}" != "${CYCLONEDX_CLI_VERSION}" ]
-                    then
-                      backend_failure="cyclonedx-cli"
-                      backend_failure+=" ${CYCLONEDX_CLI_VERSION}"
-                      backend_failure+=" is not on PATH"
+                    if ! find_tool cyclonedx-cli cyclonedx \
+                      "${CYCLONEDX_CLI_INSTALLED}" \
+                      "${CYCLONEDX_CLI_VERSION}"; then
                       return 1
                     fi
+                    cli_bin="${tool_bin}"
+                    CYCLONEDX_CLI_VERSION="${tool_found}"
+                    echo "cyclonedx-cli: ${CYCLONEDX_CLI_VERSION}"
                   fi
 
                   # From cargo_working_directory, cargo would look for a
@@ -3491,10 +3685,14 @@ runs:
               local reason="" static="false" dev_group="false"
               local key value lock_file="" site_packages candidate
               local -a check_cmd=() install_cmd=() anchor_args=()
-              local -a dependencies=() pip_cmd=()
+              local -a dependencies=() pip_cmd=() uv_env=()
 
               if [ -z "${PYTHON_CMD}" ] || [ ! -x "${PYTHON_CMD}" ]; then
                 backend_failure="setup-python provided no interpreter"
+                return 1
+              fi
+              if [ -z "${UV_CMD}" ] || [ ! -x "${UV_CMD}" ]; then
+                backend_failure="install-action provided no uv"
                 return 1
               fi
               echo "Python: $("${PYTHON_CMD}" --version 2>&1)"
@@ -3509,18 +3707,49 @@ runs:
               # would otherwise replace the module '-m' names, ahead of
               # the scrub. -I also ignores PYTHON* variables and the
               # user site directory.
-              # --prefer-binary: the tools' own dependencies never reach
-              # the SBOM, so an older release with a wheel serves as
-              # well as a newer source-only one, which would need C
-              # headers the runner may lack to build.
-              if ! "${PYTHON_CMD}" -I -m venv "${cdx}" || \
-                ! "${cdx}/bin/python" -I -m pip install --quiet \
-                --disable-pip-version-check --prefer-binary \
-                "cyclonedx-bom==${CYCLONEDX_PY_VERSION}"; then
+              #
+              # cyclonedx-bom comes from the uv install-action provided.
+              # Left to its default, it is synced from tools/python's
+              # lock, its whole dependency tree pinned with hashes; a
+              # requested release goes into a fresh environment
+              # instead. No UV_* variable from the caller reaches uv,
+              # --no-config ignores its configuration files, and it runs
+              # scrubbed and from scratch, away from the checkout.
+              while IFS= read -r key; do
+                case "${key}" in
+                  UV_*) uv_env+=(-u "${key}") ;;
+                esac
+              done < <(compgen -e)
+              uv_env+=(UV_PYTHON_DOWNLOADS=never)
+              echo "uv: $("${UV_CMD}" --version)"
+              if [ -z "${INPUT_CYCLONEDX_PY_VERSION}" ]; then
+                echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}" \
+                  "from tools/python/uv.lock"
+                set -- sync --frozen --no-config --quiet \
+                  --project "${GITHUB_ACTION_PATH}/tools/python" \
+                  --python "${PYTHON_CMD}"
+                uv_env+=("UV_PROJECT_ENVIRONMENT=${cdx}")
+              else
+                echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}"
+                if ! "${PYTHON_CMD}" -I -m venv --without-pip "${cdx}"; then
+                  backend_failure="could not create the cyclonedx-bom"
+                  backend_failure+=" environment"
+                  return 1
+                fi
+                set -- pip install --no-config --quiet \
+                  --python "${cdx}/bin/python" \
+                  "cyclonedx-bom==${CYCLONEDX_PY_VERSION}"
+              fi
+              if ! scrubbed_in "${python_scratch}" env "${uv_env[@]}" \
+                "${UV_CMD}" "$@"; then
                 backend_failure="could not install cyclonedx-bom"
                 backend_failure+=" ${CYCLONEDX_PY_VERSION}"
                 return 1
               fi
+              # --prefer-binary: the tools' own dependencies never reach
+              # the SBOM, so an older release with a wheel serves as
+              # well as a newer source-only one, which would need C
+              # headers the runner may lack to build.
               # pip itself always: the pip branches need --python
               # (22.3) and --group (25.1)
               set -- pip

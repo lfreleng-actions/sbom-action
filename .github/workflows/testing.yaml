@@ -3137,8 +3137,10 @@ jobs:
       # the rewrite and must still restore every file. With
       # SBOM_SPY_BLOCK naming a file beside that manifest, the call
       # succeeds and then puts a directory in that file's place, so no
-      # write can restore it. The single quotes are deliberate: the
-      # wrapper expands them.
+      # write can restore it. With SBOM_SPY_VERSION set, it reports
+      # that version in place of the installed one's, as an older
+      # release earlier on PATH would. The single quotes are
+      # deliberate: the wrapper expands them.
       - name: "Install the cargo-cyclonedx version spy"
         shell: bash
         run: |
@@ -3156,6 +3158,10 @@ jobs:
             '  fi' \
             '  prev="${arg}"' \
             'done' \
+            'if [ -z "${dir}" ] && [ -n "${SBOM_SPY_VERSION:-}" ]; then' \
+            '  echo "cargo-cyclonedx-cyclonedx ${SBOM_SPY_VERSION}"' \
+            '  exit 0' \
+            'fi' \
             'log="${SBOM_STAMP_LOG:-}"' \
             'if [ -n "${dir}" ] && [ -n "${log}" ]; then' \
             '  cat "${dir}/Cargo.toml" "${dir}/Cargo.lock" > "${log}"' \
@@ -3281,6 +3287,24 @@ jobs:
           cargo_version: 1.2.3-rc.1+build.5
           sbom_format: json
           filename_prefix: sbom-cv-generation-fails
+          output_directory: cargo-version-out
+
+      # An older cargo-cyclonedx first on PATH than the one
+      # install-action wrote, with the version left to install-action:
+      # refused before it describes anything
+      - name: "Running local action: Cargo, stale cargo-cyclonedx on PATH"
+        id: stale-path
+        continue-on-error: true
+        uses: $/
+        env:
+          SBOM_STAMP_LOG: ${{ runner.temp }}/stamp-stale-path.txt
+          SBOM_SPY_VERSION: '0.5.4'
+        with:
+          backend: cyclonedx
+          untrusted_checkout: 'false'
+          path_prefix: cargo-version/workspace
+          sbom_format: json
+          filename_prefix: sbom-cv-stale-path
           output_directory: cargo-version-out
 
       # Generation succeeds, then a directory takes core/Cargo.toml's
@@ -3419,6 +3443,9 @@ jobs:
           GENERATION_FAILS: >-
             ${{ steps.generation-fails.outcome }}:${{
             steps.generation-fails.outputs.dependency_manager }}
+          STALE_PATH: >-
+            ${{ steps.stale-path.outcome }}:${{
+            steps.stale-path.outputs.dependency_manager }}
           RESTORE_FAILS: >-
             ${{ steps.restore-fails.outcome }}:${{
             steps.restore-fails.outputs.dependency_manager }}
@@ -3536,8 +3563,10 @@ jobs:
           done
 
           # Failed after validation reported Cargo: refused members,
-          # and a cargo-cyclonedx failure after the rewrite
+          # a stale cargo-cyclonedx first on PATH, and a
+          # cargo-cyclonedx failure after the rewrite
           for pair in "committed:${COMMITTED}" \
+            "stale-path:${STALE_PATH}" \
             "generation-fails:${GENERATION_FAILS}" \
             "restore-fails:${RESTORE_FAILS}"; do
             run="${pair%%:*}"
@@ -3545,6 +3574,10 @@ jobs:
             [ "${result}" = "failure:cargo" ] || \
               fail "${run}: expected a Cargo failure, got ${result}"
           done
+
+          # The stale binary never got to describe a manifest
+          [ ! -e "${RUNNER_TEMP}/stamp-stale-path.txt" ] || \
+            fail "stale-path: a stale cargo-cyclonedx generated"
 
           # The failed restore alone failed that run: generation had
           # counted the components, and the copy outlived the step
@@ -3567,8 +3600,8 @@ jobs:
             [ "${result}" = "failure:" ] || \
               fail "${run}: expected a validation failure, got ${result}"
           done
-          for run in committed generation-fails restore-fails untrusted \
-            invalid syft python maven-declared maven-detected; do
+          for run in committed stale-path generation-fails restore-fails \
+            untrusted invalid syft python maven-declared maven-detected; do
             [ -z "$(find cargo-version-out -name "sbom-cv-${run}.*")" ] || \
               fail "${run}: a document survived a failed or skipped run"
           done
@@ -3845,8 +3878,8 @@ jobs:
   # such as an uninstalled project whose optional dependency is a
   # direct URL. The helpers run beside cyclonedx-bom, which brings
   # packaging and cyclonedx-python-lib, so they are tested on every
-  # Python python_version accepts, 3.11 to 3.15, at the default
-  # version, and on 3.11 at the 4.0.0 floor.
+  # Python python_version accepts, 3.11 to 3.15, at the version
+  # tools/python/uv.lock pins, and on 3.11 at the 4.0.0 floor.
   test-python-helpers:
     # yamllint disable-line rule:line-length
     name: "Test: python backend helpers (${{ matrix.python }} ${{ matrix.cyclonedx_py || 'default' }})"
@@ -3889,29 +3922,38 @@ jobs:
           python-version: ${{ matrix.python }}
           update-environment: false
 
+      - name: "Install uv"
+        # yamllint disable-line rule:line-length
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83  # v2.90.11
+        with:
+          tool: uv
+          fallback: none
+
       - name: "Run the helper unit tests"
         shell: bash
         env:
           PYTHON_CMD: ${{ steps.python.outputs.python-path }}
           CYCLONEDX_PY: ${{ matrix.cyclonedx_py }}
+          UV_PYTHON_DOWNLOADS: never
         run: |
           # Run the helper unit tests
           set -euo pipefail
-          version="${CYCLONEDX_PY}"
-          if [ -z "${version}" ]; then
-            version="$(awk '/^  cyclonedx_py_version:/ { found = 1 }
-              found && /default:/ { gsub(/[" ]/, "", $2); print $2; exit }' \
-              action.yaml)"
-          fi
-          if [ -z "${version}" ]; then
-            echo "No cyclonedx_py_version default in action.yaml ❌"
-            exit 1
-          fi
-          echo "Python $("${PYTHON_CMD}" --version), cyclonedx-bom ${version}"
+          # A pyproject.toml edited without relocking fails here
+          uv lock --check --no-config --project tools/python
+          echo "Python $("${PYTHON_CMD}" --version)," \
+            "cyclonedx-bom ${CYCLONEDX_PY:-from tools/python/uv.lock}"
+          # Created with pip, which the tool install tests drive;
+          # --inexact keeps it through the sync
           "${PYTHON_CMD}" -I -m venv "${RUNNER_TEMP}/helpers"
-          "${RUNNER_TEMP}/helpers/bin/python" -I -m pip install --quiet \
-            --disable-pip-version-check --prefer-binary \
-            "cyclonedx-bom==${version}"
+          if [ -z "${CYCLONEDX_PY}" ]; then
+            UV_PROJECT_ENVIRONMENT="${RUNNER_TEMP}/helpers" uv sync \
+              --frozen --no-config --inexact --project tools/python \
+              --python "${RUNNER_TEMP}/helpers/bin/python"
+          else
+            uv pip install --no-config \
+              --python "${RUNNER_TEMP}/helpers/bin/python" \
+              "cyclonedx-bom==${CYCLONEDX_PY}"
+          fi
           # -I keeps the working directory off the module path; discover
           # puts the top-level directory (-t) there itself, so the tests
           # import this checkout's 'scripts' package by name

@@ -3,11 +3,12 @@
 
 """Tests for the pip options the python backend installs its tools with.
 
-A dependency of the tools whose newest release has no wheel for the
-job's Python must not fail the install while an older release has one.
-Each test builds a local --find-links directory holding such a
+A dependency of the package managers whose newest release has no wheel
+for the job's Python must not fail the install while an older release
+has one. Each test builds a local --find-links directory holding such a
 dependency and installs it with the options action.yaml passes, so no
-package index is involved.
+package index is involved. cyclonedx-bom is installed with uv instead,
+from tools/python/uv.lock or at a requested version.
 
 Run from the repository root, in an environment holding pip:
 python -m unittest discover -s tests/python -t .
@@ -30,10 +31,9 @@ from pathlib import Path
 
 ACTION = Path(__file__).resolve().parents[2] / "action.yaml"
 
-# The two pip installs that set up the action's own tool environments
+# The pip install that sets up the package managers' environment
 TOOL_INSTALL = re.compile(
-    r'"\$\{(?P<venv>cdx|tools)\}/bin/python" -I -m pip install'
-    + r"(?P<args>.*?); then",
+    r'"\$\{(?P<venv>tools)\}/bin/python" -I -m pip install' + r"(?P<args>.*?); then",
     re.DOTALL,
 )
 
@@ -142,8 +142,8 @@ def pip_install(
 class ToolInstallTest(unittest.TestCase):
     """The tool installs take an older wheel over a newer sdist."""
 
-    def test_both_tool_installs_found(self) -> None:
-        self.assertEqual(set(tool_install_options()), {"cdx", "tools"})
+    def test_tool_install_found(self) -> None:
+        self.assertEqual(set(tool_install_options()), {"tools"})
 
     def test_fixture_fails_without_preferring_wheels(self) -> None:
         with tempfile.TemporaryDirectory() as name:
