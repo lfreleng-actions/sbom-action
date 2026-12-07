@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Linux Foundation
+
+# The cyclonedx-gradle-plugin release the cyclonedx backend applies when
+# the gradle_plugin_version input is empty. Nothing builds this project:
+# Dependabot's gradle ecosystem updates the version, and action.yaml
+# reads it at run time. Keep it on one line.
+[versions]
+cyclonedx-gradle-plugin = "3.4.1"
+
+[plugins]
+cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx-gradle-plugin" }
