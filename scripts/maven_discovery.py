@@ -6,8 +6,9 @@
 The reactor POM names the modules: those under <modules> (or Maven 4's
 <subprojects>), followed recursively. Maven 4 gives a pom-packaged POM
 of a later model than 4.0.0 that carries neither list its direct
-subdirectories holding a pom.xml, so discovery does too. Each module
-whose build binds
+subdirectories holding a pom.xml, so discovery does too, unless the
+caller says the build turned that off with the user property
+maven.project.discoverSubprojects=false. Each module whose build binds
 cyclonedx-maven-plugin's makeBom leaves target/bom.json beside its POM.
 A BOM the repository owning its module tracks, or one behind a symlink,
 is not the build's output and is skipped with a warning.
@@ -52,6 +53,8 @@ class Discovery:
 
     ``gaps`` lists each required module whose BOM did not merge: it
     wrote none, or its BOM was skipped as tracked or linked.
+    ``implicit`` lists the directories of the modules the reactor holds
+    only because Maven 4 found them itself.
     """
 
     boms: list[str] = field(default_factory=lambda: list[str]())
@@ -59,6 +62,7 @@ class Discovery:
     linked: list[str] = field(default_factory=lambda: list[str]())
     missing: list[str] = field(default_factory=lambda: list[str]())
     gaps: list[str] = field(default_factory=lambda: list[str]())
+    implicit: list[str] = field(default_factory=lambda: list[str]())
 
 
 # groupId, artifactId and version; None where the POM omits one.
@@ -84,6 +88,9 @@ class Pom:
     # parent's groupId and version standing in for any it omits.
     parent_coordinates: Coordinates
     coordinates: Coordinates
+    # The reactor holds this module only because Maven 4 found it, or a
+    # module leading to it, itself; reactor() sets it.
+    found_by_maven: bool = False
 
 
 def local(tag: str) -> str:
@@ -241,8 +248,12 @@ def identity(path: str) -> tuple[str, str]:
     return os.path.realpath(os.path.dirname(path)), os.path.realpath(path)
 
 
-def reactor(top: str, pom: str) -> list[Pom]:
-    """Read the reactor rooted at ``top/pom``, required modules first."""
+def reactor(top: str, pom: str, discover_subprojects: bool = True) -> list[Pom]:
+    """Read the reactor rooted at ``top/pom``, required modules first.
+
+    ``discover_subprojects`` false follows only the modules POMs list,
+    as Maven does with maven.project.discoverSubprojects=false.
+    """
     root = os.path.join(top, pom)
     if not within(root, top):
         raise ReactorError(f"The reactor POM {pom} lies outside path_prefix.")
@@ -253,12 +264,15 @@ def reactor(top: str, pom: str) -> list[Pom]:
         )
     poms: list[Pom] = []
     seen: set[tuple[str, str]] = set()
-    queue = deque([(root, True)])
-    optional: list[str] = []
+    # Each entry: the POM, whether a required list names it, and
+    # whether only Maven 4's own discovery leads to it.
+    queue = deque([(root, True, False)])
+    optional: list[tuple[str, bool]] = []
     while queue or optional:
         if not queue:
-            queue.append((optional.pop(0), False))
-        path, listed = queue.popleft()
+            path, by_maven = optional.pop(0)
+            queue.append((path, False, by_maven))
+        path, listed, by_maven = queue.popleft()
         key = identity(path)
         if key in seen:
             continue
@@ -283,15 +297,17 @@ def reactor(top: str, pom: str) -> list[Pom]:
             continue
         seen.add(key)
         found = read_pom(path, top, listed)
+        found.found_by_maven = by_maven
         poms.append(found)
         owner = relative(path, top)
         for entry in found.modules:
-            queue.append((module_pom(found.directory, entry, owner), listed))
-        if found.implicit:
+            queue.append((module_pom(found.directory, entry, owner), listed, by_maven))
+        if found.implicit and discover_subprojects:
             for name in subdirectories(found.directory):
-                queue.append((os.path.join(found.directory, name, "pom.xml"), listed))
+                subproject = os.path.join(found.directory, name, "pom.xml")
+                queue.append((subproject, listed, True))
         optional.extend(
-            module_pom(found.directory, entry, owner)
+            (module_pom(found.directory, entry, owner), by_maven)
             for entry in found.optional_modules
         )
     return poms
@@ -362,21 +378,30 @@ def required(poms: list[Pom], top: str) -> set[str]:
     }
 
 
-def module_boms(top: str, pom: str = "pom.xml") -> list[str]:
+def module_boms(
+    top: str, pom: str = "pom.xml", discover_subprojects: bool = True
+) -> list[str]:
     """Name the target/bom.json of each reactor module, links resolved."""
     return [
         os.path.realpath(os.path.join(found.directory, BOM))
-        for found in reactor(top, pom)
+        for found in reactor(top, pom, discover_subprojects)
     ]
 
 
-def discover(top: str, pom: str = "pom.xml") -> Discovery:
+def discover(
+    top: str, pom: str = "pom.xml", discover_subprojects: bool = True
+) -> Discovery:
     """Find each reactor module's BOM under ``top``, in reactor order."""
     found = Discovery()
-    poms = reactor(top, pom)
+    poms = reactor(top, pom, discover_subprojects)
     needed = required(poms, top)
-    # Two POMs in one directory share its target/bom.json.
-    for path in dict.fromkeys(module.directory for module in poms):
+    # Two POMs in one directory share its target/bom.json; the first
+    # the reactor reaches decides whether Maven found it itself.
+    directories: dict[str, bool] = {}
+    for module in poms:
+        _ = directories.setdefault(module.directory, module.found_by_maven)
+    found.implicit = [path for path, by_maven in directories.items() if by_maven]
+    for path in directories:
         bom = os.path.join(path, BOM)
         gap = path in needed
         # git checks the alias, not what a link points at, so a linked

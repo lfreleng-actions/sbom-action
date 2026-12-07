@@ -5399,21 +5399,28 @@ jobs:
       # shape a build it does not run, and any format but JSON. Its
       # fixtures are written here: one module BOM at CycloneDX 1.6, a
       # Maven project that wrote none, a reactor with one module that
-      # wrote none, and a Gradle project.
+      # wrote none, a Maven 4 root whose implicit subproject wrote none,
+      # and a Gradle project.
       - name: "Create merge mode fixtures"
         shell: bash
         run: |
           # Create merge mode fixtures
           mkdir -p merge-one/target merge-none merge-gradle \
-            merge-gap/one/target merge-gap/two
+            merge-gap/one/target merge-gap/two \
+            merge-implicit/target merge-implicit/sub
           jar_pom='<project><modelVersion>4.0.0</modelVersion></project>'
-          for pom in merge-one merge-none merge-gap/one merge-gap/two; do
+          for pom in merge-one merge-none merge-gap/one merge-gap/two \
+            merge-implicit/sub; do
             printf '%s\n' "${jar_pom}" > "${pom}/pom.xml"
           done
           printf '%s\n' '<project><modelVersion>4.0.0</modelVersion>' \
             '<packaging>pom</packaging><modules><module>one</module>' \
             '<module>two</module></modules></project>' \
             > merge-gap/pom.xml
+          printf '%s%s\n' \
+            '<project xmlns="http://maven.apache.org/POM/4.1.0">' \
+            '<packaging>pom</packaging></project>' \
+            > merge-implicit/pom.xml
           touch merge-gradle/build.gradle
           cat > merge-one/target/bom.json <<'BOMEOF'
           {
@@ -5432,6 +5439,7 @@ jobs:
           }
           BOMEOF
           cp merge-one/target/bom.json merge-gap/one/target/bom.json
+          cp merge-one/target/bom.json merge-implicit/target/bom.json
 
       - name: "Merge mode on the syft backend"
         id: merge-syft
@@ -5587,6 +5595,40 @@ jobs:
           output_directory: ${{ runner.temp }}
           filename_prefix: sbom-gap-warn
           merge_missing_policy: warn
+
+      - name: "Merge mode with an invalid discover_subprojects"
+        id: merge-bad-discover
+        continue-on-error: true
+        uses: $/
+        with:
+          mode: merge
+          backend: cyclonedx
+          path_prefix: merge-one
+          merge_discover_subprojects: auto
+
+      # Maven 4 gives a module-less 4.1.0 root its subdirectories, so
+      # sub is a gap unless the build turned that discovery off
+      - name: "Merge mode with an implicit subproject that wrote no BOM"
+        id: merge-implicit
+        continue-on-error: true
+        uses: $/
+        with:
+          mode: merge
+          backend: cyclonedx
+          path_prefix: merge-implicit
+          filename_prefix: sbom-merge-implicit
+
+      - name: "Merge mode with subproject discovery off"
+        id: merge-implicit-off
+        continue-on-error: true
+        uses: $/
+        with:
+          mode: merge
+          backend: cyclonedx
+          path_prefix: merge-implicit
+          output_directory: ${{ runner.temp }}
+          filename_prefix: sbom-implicit-off
+          merge_discover_subprojects: 'false'
 
       - name: "Merge mode with no module BOM, fail_on_error false"
         id: merge-no-bom-soft
@@ -5978,6 +6020,15 @@ jobs:
           MERGE_GAP_WARN_MISSING: ${{ steps.merge-gap-warn.outputs.merge_missing_bom_count }}
           # yamllint disable-line rule:line-length
           MERGE_GAP_WARN_BOMS: ${{ steps.merge-gap-warn.outputs.merge_bom_count }}
+          # yamllint disable-line rule:line-length
+          MERGE_BAD_DISCOVER_OUTCOME: ${{ steps.merge-bad-discover.outcome }}
+          MERGE_IMPLICIT_OUTCOME: ${{ steps.merge-implicit.outcome }}
+          # yamllint disable-line rule:line-length
+          MERGE_IMPLICIT_OFF_OUTCOME: ${{ steps.merge-implicit-off.outcome }}
+          # yamllint disable-line rule:line-length
+          MERGE_IMPLICIT_OFF_MISSING: ${{ steps.merge-implicit-off.outputs.merge_missing_bom_count }}
+          # yamllint disable-line rule:line-length
+          MERGE_IMPLICIT_OFF_BOMS: ${{ steps.merge-implicit-off.outputs.merge_bom_count }}
           COLLIDE_OUTCOME: ${{ steps.collide.outcome }}
           COLLIDE_DECOY_OUTCOME: ${{ steps.collide-decoy.outcome }}
           # yamllint disable-line rule:line-length
@@ -6049,6 +6100,8 @@ jobs:
             "merge-absolute-pom:${MERGE_ABSOLUTE_POM_OUTCOME}" \
             "merge-escaping-pom:${MERGE_ESCAPING_POM_OUTCOME}" \
             "merge-gap:${MERGE_GAP_OUTCOME}" \
+            "merge-bad-discover:${MERGE_BAD_DISCOVER_OUTCOME}" \
+            "merge-implicit:${MERGE_IMPLICIT_OUTCOME}" \
             "hard-fail:${HARD_FAIL_OUTCOME}"; do
             test_name="${outcome_pair%%:*}"
             outcome="${outcome_pair#*:}"
@@ -6172,6 +6225,17 @@ jobs:
               "(${MERGE_GAP_WARN_OUTCOME}," \
               "BOMs '${MERGE_GAP_WARN_BOMS}'," \
               "missing '${MERGE_GAP_WARN_MISSING}') ❌"
+            errors=1
+          fi
+
+          # With subproject discovery off, the root alone is a module
+          if [ "${MERGE_IMPLICIT_OFF_OUTCOME}" != "success" ] || \
+            [ "${MERGE_IMPLICIT_OFF_BOMS}" != "1" ] || \
+            [ "${MERGE_IMPLICIT_OFF_MISSING}" != "0" ]; then
+            echo "Merge with subproject discovery off did not merge the root" \
+              "(${MERGE_IMPLICIT_OFF_OUTCOME}," \
+              "BOMs '${MERGE_IMPLICIT_OFF_BOMS}'," \
+              "missing '${MERGE_IMPLICIT_OFF_MISSING}') ❌"
             errors=1
           fi
 

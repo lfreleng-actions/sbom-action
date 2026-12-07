@@ -8,11 +8,11 @@ reactor module's target/bom.json would delete that input first. Run as
 the merge is, before the clearing:
 
   python -m scripts.maven_guard --top <dir> --pom <reactor-pom>
-    --output <json-out>
+    --discover-subprojects <true|false> --output <json-out>
 
-The reactor names the modules, whatever their POM files are called. A
-refusal, or a reactor discovery cannot read, prints one '::error::'
-line and exits 1.
+The reactor names the modules, whatever their POM files are called;
+--discover-subprojects reads it as maven_merge does. A refusal, or a
+reactor discovery cannot read, prints one '::error::' line and exits 1.
 """
 
 from __future__ import annotations
@@ -33,11 +33,19 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("--top", required=True)
     _ = parser.add_argument("--pom", default="pom.xml")
     _ = parser.add_argument("--output", required=True)
+    _ = parser.add_argument(
+        "--discover-subprojects", choices=("true", "false"), default="true"
+    )
     arguments = parser.parse_args(argv)
     top = cast("str", arguments.top)
     output = cast("str", arguments.output)
     try:
-        if os.path.realpath(output) in module_boms(top, cast("str", arguments.pom)):
+        boms = module_boms(
+            top,
+            cast("str", arguments.pom),
+            cast("str", arguments.discover_subprojects) == "true",
+        )
+        if os.path.realpath(output) in boms:
             raise ReactorError(
                 f"Merge mode would overwrite the module BOM {relative(output, top)},"
                 + " which it reads. Choose another filename_prefix or"
