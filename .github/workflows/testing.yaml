@@ -56,7 +56,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Harden the runner with the just-loaded allow-list.
       - name: "Harden runner (block)"
@@ -148,7 +148,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Harden the runner with the just-loaded allow-list.
       - name: "Harden runner (block)"
@@ -323,7 +323,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Harden the runner with the just-loaded allow-list.
       - name: "Harden runner (block)"
@@ -1011,7 +1011,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Block, like every other job here. Running a build tool that
       # resolves arbitrary plugins under unrestricted egress would make
@@ -1303,7 +1303,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Block, as everywhere else here. The shared allow-list carries
       # Maven Central, api.adoptium.net, services.gradle.org for the
@@ -1567,7 +1567,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Block, like every other job here: cargo runs a rustc wrapper
       # from the checkout, which one fixture below does on purpose.
@@ -2026,7 +2026,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # The shared allow-list carries index.crates.io and
       # static.crates.io, which cargo metadata reads semver from
@@ -2470,7 +2470,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Every Cargo call here runs offline, so none reaches crates.io;
       # the shared allow-list still serves the cargo-cyclonedx install
@@ -2996,7 +2996,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # The shared allow-list carries index.crates.io and
       # static.crates.io, which cargo metadata reads semver's manifest
@@ -3606,7 +3606,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # The shared allow-list carries pypi.org and
       # files.pythonhosted.org, which every install here reads.
@@ -3866,7 +3866,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       - name: "Harden runner (block)"
         # yamllint disable-line rule:line-length
@@ -3929,7 +3929,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Block, like every other job here: one fixture below runs a
       # setup.py during the install on purpose.
@@ -4709,7 +4709,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # The shared allow-list carries Maven Central and
       # api.adoptium.net, as the cyclonedx backend's job needs.
@@ -4936,7 +4936,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@00a7b25f214dc5455fca393c3013eccb83f8452d' # v0.23.2
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7' # v0.23.3
 
       # Harden the runner with the just-loaded allow-list.
       - name: "Harden runner (block)"
