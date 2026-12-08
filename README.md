@@ -475,7 +475,7 @@ release, which reads the newest lock formats — from PyPI, and
 `cyclonedx-bom` with uv, which `taiki-e/install-action` fetches from
 GitHub release assets. Runners need egress to those, to `pypi.org`
 and to `files.pythonhosted.org`, or to the index `PIP_INDEX_URL`
-names for the package manager. The
+names for both `cyclonedx-bom` and the package manager. The
 project's dependencies resolve against the indexes the project or
 caller configures. The action never downloads a Python of its own; see
 below. The organisation's shared harden-runner allow-list carries each
@@ -1093,8 +1093,14 @@ from the action's `tools/python/uv.lock`, which pins `cyclonedx-bom`
 and its whole dependency tree with hashes, or `uv pip install` of the
 release `cyclonedx_py_version` names. uv runs with `--no-config` and
 without any `UV_*` variable from the caller, so neither a uv
-configuration file nor the job's environment changes what it
-installs. The project's own install follows its
+configuration file nor a `UV_*` variable changes what it installs.
+A non-empty `PIP_INDEX_URL` names the one index uv installs from,
+with the platform's certificate store trusted as pip trusts it; the
+default version then installs from the requirements exported from
+that lock, with every hash required. uv reads that variable alone:
+an index a pip configuration file (`pip.conf`) or
+`PIP_EXTRA_INDEX_URL` sets does not reach the `cyclonedx-bom`
+install. The project's own install follows its
 manager and lock file unchanged. Every module the
 action runs with `python -m` runs isolated (`python -I`), so a
 checkout carrying `venv.py` or `pip.py` cannot replace the module it

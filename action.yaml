@@ -3684,6 +3684,7 @@ runs:
               local project="false" anchor="none" compatible="true"
               local reason="" static="false" dev_group="false"
               local key value lock_file="" site_packages candidate
+              local requirements
               local -a check_cmd=() install_cmd=() anchor_args=()
               local -a dependencies=() pip_cmd=() uv_env=()
 
@@ -3715,14 +3716,28 @@ runs:
               # instead. No UV_* variable from the caller reaches uv,
               # --no-config ignores its configuration files, and it runs
               # scrubbed and from scratch, away from the checkout.
+              #
+              # The one index rule: a non-empty PIP_INDEX_URL names the
+              # only index uv installs from, passed as UV_DEFAULT_INDEX
+              # (never as an argument, nor printed: it may hold
+              # credentials), with the platform's certificate store
+              # trusted as pip trusts it. 'uv sync --frozen' cannot use
+              # another index, so the default version is then exported
+              # from the lock and installed with every hash required.
               while IFS= read -r key; do
                 case "${key}" in
                   UV_*) uv_env+=(-u "${key}") ;;
                 esac
               done < <(compgen -e)
               uv_env+=(UV_PYTHON_DOWNLOADS=never)
+              if [ -n "${PIP_INDEX_URL:-}" ]; then
+                uv_env+=("UV_DEFAULT_INDEX=${PIP_INDEX_URL}")
+                uv_env+=(UV_SYSTEM_CERTS=true)
+                echo "uv installs from the index PIP_INDEX_URL names"
+              fi
               echo "uv: $("${UV_CMD}" --version)"
-              if [ -z "${INPUT_CYCLONEDX_PY_VERSION}" ]; then
+              if [ -z "${INPUT_CYCLONEDX_PY_VERSION}" ] && \
+                [ -z "${PIP_INDEX_URL:-}" ]; then
                 echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}" \
                   "from tools/python/uv.lock"
                 set -- sync --frozen --no-config --quiet \
@@ -3730,15 +3745,35 @@ runs:
                   --python "${PYTHON_CMD}"
                 uv_env+=("UV_PROJECT_ENVIRONMENT=${cdx}")
               else
-                echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}"
+                if [ -z "${INPUT_CYCLONEDX_PY_VERSION}" ]; then
+                  echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}" \
+                    "from tools/python/uv.lock, hashes required"
+                else
+                  echo "Installing cyclonedx-bom ${CYCLONEDX_PY_VERSION}"
+                fi
                 if ! "${PYTHON_CMD}" -I -m venv --without-pip "${cdx}"; then
                   backend_failure="could not create the cyclonedx-bom"
                   backend_failure+=" environment"
                   return 1
                 fi
-                set -- pip install --no-config --quiet \
-                  --python "${cdx}/bin/python" \
-                  "cyclonedx-bom==${CYCLONEDX_PY_VERSION}"
+                if [ -z "${INPUT_CYCLONEDX_PY_VERSION}" ]; then
+                  requirements="${python_scratch}/cyclonedx-requirements.txt"
+                  if ! scrubbed_in "${python_scratch}" env "${uv_env[@]}" \
+                    "${UV_CMD}" export --frozen --no-config --quiet \
+                    --project "${GITHUB_ACTION_PATH}/tools/python" \
+                    --python "${PYTHON_CMD}" --output-file "${requirements}"
+                  then
+                    backend_failure="could not install cyclonedx-bom"
+                    backend_failure+=" ${CYCLONEDX_PY_VERSION}"
+                    return 1
+                  fi
+                  set -- pip install --no-config --quiet --require-hashes \
+                    --python "${cdx}/bin/python" -r "${requirements}"
+                else
+                  set -- pip install --no-config --quiet \
+                    --python "${cdx}/bin/python" \
+                    "cyclonedx-bom==${CYCLONEDX_PY_VERSION}"
+                fi
               fi
               if ! scrubbed_in "${python_scratch}" env "${uv_env[@]}" \
                 "${UV_CMD}" "$@"; then

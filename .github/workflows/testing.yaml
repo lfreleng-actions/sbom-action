@@ -4258,6 +4258,66 @@ jobs:
           filename_prefix: sbom-spy
           output_directory: python-out
 
+      # Two empty package indexes on loopback, one per run below, so
+      # each request log speaks for one run. Every index request gets
+      # a 404, so a run that honours PIP_INDEX_URL stops at
+      # cyclonedx-bom, before pip installs the package manager.
+      - name: "Start empty local package indexes"
+        shell: bash
+        run: |
+          # Start empty local package indexes
+          set -euo pipefail
+          root="${RUNNER_TEMP}/empty-index"
+          mkdir -p "${root}/www"
+          for port in 8711 8712; do
+            nohup python3 -u -m http.server "${port}" \
+              --bind 127.0.0.1 --directory "${root}/www" \
+              > "${root}/${port}.log" 2>&1 &
+          done
+          for port in 8711 8712; do
+            ready="false"
+            for _ in $(seq 1 30); do
+              if curl -s -o /dev/null "http://127.0.0.1:${port}/"; then
+                ready="true"
+                break
+              fi
+              sleep 1
+            done
+            [ "${ready}" = "true" ] || {
+              echo "Error: index on port ${port} never answered ❌"
+              exit 1
+            }
+          done
+
+      - name: "Running local action: empty index, default version"
+        id: index-default
+        continue-on-error: true
+        uses: $/
+        env:
+          PIP_INDEX_URL: http://127.0.0.1:8711/simple
+        with:
+          backend: python
+          untrusted_checkout: 'false'
+          path_prefix: tests/fixtures/python/uv
+          sbom_format: json
+          filename_prefix: sbom-index-default
+          output_directory: python-out
+
+      - name: "Running local action: empty index, explicit version"
+        id: index-pinned
+        continue-on-error: true
+        uses: $/
+        env:
+          PIP_INDEX_URL: http://127.0.0.1:8712/simple
+        with:
+          backend: python
+          untrusted_checkout: 'false'
+          cyclonedx_py_version: '7.5.0'
+          path_prefix: tests/fixtures/python/uv
+          sbom_format: json
+          filename_prefix: sbom-index-pinned
+          output_directory: python-out
+
       - name: "Running local action: static dependency markers"
         id: markers
         uses: $/
@@ -4503,6 +4563,8 @@ jobs:
           UNTRUSTED_COUNT: ${{ steps.untrusted.outputs.component_count }}
           WRONG_OUTCOME: ${{ steps.wrong-manager.outcome }}
           SPEC99_OUTCOME: ${{ steps.spec99.outcome }}
+          INDEX_DEFAULT_OUTCOME: ${{ steps.index-default.outcome }}
+          INDEX_PINNED_OUTCOME: ${{ steps.index-pinned.outcome }}
         run: |
           # Verify the python backend options
           failures=0
@@ -4710,6 +4772,23 @@ jobs:
               fail "The scrub removed an index setting"
           fi
 
+          # PIP_INDEX_URL names the index uv installs cyclonedx-bom
+          # from: against an empty one, both runs asked it for
+          # cyclonedx-bom and failed there, before pip ever asked it
+          # for itself on the way to the package manager
+          [ "${INDEX_DEFAULT_OUTCOME}" = "failure" ] || \
+            fail "Default version ignored an empty PIP_INDEX_URL"
+          [ "${INDEX_PINNED_OUTCOME}" = "failure" ] || \
+            fail "Explicit version ignored an empty PIP_INDEX_URL"
+          for run in default:8711 pinned:8712; do
+            log="${RUNNER_TEMP}/empty-index/${run#*:}.log"
+            grep -qF '/simple/cyclonedx-bom/' "${log}" || \
+              fail "${run%%:*}: uv never asked the index for cyclonedx-bom"
+            if grep -qF '/simple/pip/' "${log}"; then
+              fail "${run%%:*}: the run went past cyclonedx-bom"
+            fi
+          done
+
           # Skips and failures publish nothing
           [ "${UNTRUSTED_SKIPPED}" = "true" ] || \
             fail "An untrusted Python checkout was not skipped"
@@ -4719,7 +4798,8 @@ jobs:
           [ "${SPEC99_OUTCOME}" = "failure" ] || \
             fail "CycloneDX 9.9 did not fail"
           for prefix in sbom-untrusted sbom-wrong sbom-spec99 \
-            sbom-requires-python sbom-uv-unsatisfiable; do
+            sbom-requires-python sbom-uv-unsatisfiable \
+            sbom-index-default sbom-index-pinned; do
             [ -z "$(find python-out -name "${prefix}.*")" ] || \
               fail "${prefix}: a document survived a failed or skipped run"
           done
