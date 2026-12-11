@@ -126,7 +126,7 @@ def refuse_document_type(content: bytes, name: str) -> None:
     parser.EntityDeclHandler = refuse
     try:
         _ = parser.Parse(content, True)
-    except expat.ExpatError as error:
+    except (expat.ExpatError, LookupError, ValueError) as error:
         raise ReactorError(f"{name} is not well-formed XML: {error}.") from error
 
 
