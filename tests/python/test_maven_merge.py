@@ -531,6 +531,179 @@ class SbomMergeContract(MergeCase):
                 self.assert_fails()
                 self.assertIn(f"api/target/bom.json: {error}", self.log)
 
+    def test_fails_on_reserved_reactor_references(self) -> None:
+        """A module cannot claim references reserved for the synthetic root."""
+        for location in (
+            "module",
+            "component",
+            "nested component",
+            "metadata component",
+            "tool component",
+            "tool service",
+            "nested tool service",
+            "source",
+            "target",
+        ):
+            with self.subTest(location=location):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                if location == "module":
+                    module["bom-ref"] = "reactor:reactor"
+                elif location == "component":
+                    cast("list[Document]", bom["components"]).append(
+                        library("reactor:reactor")
+                    )
+                elif location == "nested component":
+                    nested = library(GUAVA)
+                    nested["components"] = [library("reactor:reactor")]
+                    cast("list[Document]", bom["components"]).append(nested)
+                elif location == "metadata component":
+                    module["components"] = [library("reactor:reactor")]
+                elif location == "tool component":
+                    cast("Document", metadata["tools"])["components"] = [
+                        {
+                            "type": "application",
+                            "name": "generator",
+                            "bom-ref": "reactor:reactor",
+                        }
+                    ]
+                elif location == "tool service":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {"name": "generator", "bom-ref": "reactor:reactor"}
+                    ]
+                elif location == "nested tool service":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {
+                            "name": "generator",
+                            "services": [
+                                {"name": "nested", "bom-ref": "reactor:reactor"}
+                            ],
+                        }
+                    ]
+                elif location == "source":
+                    bom["dependencies"] = [{"ref": "reactor:reactor", "dependsOn": []}]
+                else:
+                    bom["dependencies"] = [
+                        {"ref": API, "dependsOn": ["reactor:reactor"]}
+                    ]
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_duplicate_component_references(self) -> None:
+        """A module BOM cannot repeat refs anywhere in its component trees."""
+        for location in ("metadata component", "top-level component"):
+            with self.subTest(location=location):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                if location == "metadata component":
+                    module["components"] = [library(API)]
+                else:
+                    component = library(GUAVA)
+                    component["components"] = [library(GUAVA)]
+                    cast("list[Document]", bom["components"]).append(component)
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("duplicate component bom-ref", self.log)
+
+    def test_fails_on_reserved_references_in_component_pedigree(self) -> None:
+        """A module cannot claim the root ref in retained pedigree components."""
+        for field in ("ancestors", "descendants", "variants"):
+            with self.subTest(field=field):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                module["pedigree"] = {field: [library("reactor:reactor")]}
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_duplicate_references_in_component_pedigree(self) -> None:
+        """A component pedigree cannot repeat an existing component ref."""
+        bom = module_bom(API, [], {API: []})
+        metadata = cast("Document", bom["metadata"])
+        module = cast("Document", metadata["component"])
+        module["pedigree"] = {
+            "ancestors": [
+                {
+                    "type": "library",
+                    "bom-ref": GUAVA,
+                    "pedigree": {"variants": [{"type": "library", "bom-ref": API}]},
+                }
+            ]
+        }
+        cast("list[Document]", bom["components"]).append(library(GUAVA))
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate component bom-ref", self.log)
+
+    def test_fails_on_duplicate_nested_tool_service_references(self) -> None:
+        """A tool service tree cannot repeat a reference."""
+        shared = "pkg:maven/example/service@1"
+        bom = module_bom(API, [], {})
+        metadata = cast("Document", bom["metadata"])
+        tools = cast("Document", metadata["tools"])
+        tools["services"] = [
+            {
+                "name": "generator",
+                "bom-ref": shared,
+                "services": [{"name": "nested", "bom-ref": shared}],
+            }
+        ]
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate tool service bom-ref", self.log)
+        self.assertIn(shared, self.log)
+
+    def test_fails_on_nested_references_shared_across_modules(self) -> None:
+        """A merged BOM cannot repeat refs nested in separate module BOMs."""
+        shared = "pkg:maven/example/shared@1"
+        first = library("pkg:maven/example/first@1")
+        first["components"] = [library(shared)]
+        second = library("pkg:maven/example/second@1")
+        second["components"] = [library(shared)]
+        place(self.top, "api", module_bom(API, [first], {API: []}))
+        place(self.top, "impl", module_bom(IMPL, [second], {IMPL: []}))
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate component bom-ref", self.log)
+        self.assertIn(shared, self.log)
+
+    def test_fails_on_tool_references_shared_across_modules(self) -> None:
+        """A merged BOM cannot repeat tool refs from separate modules."""
+        shared = "pkg:maven/example/generator@1"
+        for module, ref in (("api", API), ("impl", IMPL)):
+            bom = module_bom(ref, [], {})
+            cast("Document", cast("Document", bom["metadata"])["tools"])[
+                "components"
+            ] = [{"type": "application", "name": module, "bom-ref": shared}]
+            place(self.top, module, bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate component bom-ref", self.log)
+        self.assertIn(shared, self.log)
+
     def test_names_a_tracked_bom_as_untrusted(self) -> None:
         """The warning says the BOM is tracked, not that no build wrote it."""
         place(self.top, "api", module_bom(API, [], {API: []}))

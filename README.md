@@ -1828,6 +1828,14 @@ Writing the JSON into the output directory instead
 would leave behind a document the caller did not request, which the
 `sbom-cyclonedx.*` artifact glob would then collect.
 
+### Maven fuzzing
+
+The Maven helper harnesses fuzz version ranges, POM parsing and module
+BOM merging. With Atheris installed locally, run one with
+`python tests/python/fuzz_maven_version.py -runs=1000`; the POM and
+merge harnesses have the same invocation pattern. The unit suite replays
+their embedded seeds without Atheris.
+
 ## Notes
 
 - The generated filenames follow the `sbom-cyclonedx.*` convention the
