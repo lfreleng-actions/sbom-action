@@ -34,17 +34,99 @@ _VALID = (
     b'"dependsOn":["pkg:maven/example/lib@1"]},{"ref":"pkg:maven/example/lib@1",'
     b'"dependsOn":[]}]}'
 )
+_TOOL_COMPONENT_ROOT = _VALID.replace(
+    b'"metadata":{"component":',
+    b'"metadata":{"tools":{"components":[{"type":"application",'
+    + b'"name":"generator","bom-ref":"reactor:reactor"}]},"component":',
+    1,
+)
+_TOOL_SERVICE_ROOT = _VALID.replace(
+    b'"metadata":{"component":',
+    b'"metadata":{"tools":{"services":[{"name":"generator",'
+    + b'"bom-ref":"reactor:reactor"}]},"component":',
+    1,
+)
+_TOOL_NESTED_SERVICE_ROOT = _VALID.replace(
+    b'"metadata":{"component":',
+    b'"metadata":{"tools":{"services":[{"name":"generator","services":'
+    + b'[{"name":"nested","bom-ref":"reactor:reactor"}]}]},"component":',
+    1,
+)
 _ROOT_MODULE = _VALID.replace(
     b'"bom-ref":"pkg:maven/example/api@1"', b'"bom-ref":"reactor:reactor"', 1
 )
 _ROOT_EDGE = _VALID.replace(
     b'"ref":"pkg:maven/example/api@1"', b'"ref":"reactor:reactor"', 1
 )
+_NESTED_COMPONENT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/lib@1","name":"lib"',
+    b'"bom-ref":"pkg:maven/example/lib@1","name":"lib","components":'
+    + b'[{"type":"library","bom-ref":"reactor:reactor"}]',
+    1,
+)
+_NESTED_METADATA_COMPONENT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api"}}',
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api","components":'
+    + b'[{"type":"library","bom-ref":"reactor:reactor"}]}}',
+    1,
+)
+_DUPLICATE_METADATA_COMPONENT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api"}}',
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api","components":'
+    + b'[{"type":"library","bom-ref":"pkg:maven/example/api@1"}]}}',
+    1,
+)
+_DUPLICATE_NESTED_COMPONENT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/lib@1","name":"lib"',
+    b'"bom-ref":"pkg:maven/example/lib@1","name":"lib","components":'
+    + b'[{"type":"library","bom-ref":"pkg:maven/example/lib@1"}]',
+    1,
+)
+_PEDIGREE_ROOT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api"}}',
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api","pedigree":'
+    + b'{"ancestors":[{"type":"library","bom-ref":"reactor:reactor"}]}}}',
+    1,
+)
+_DUPLICATE_PEDIGREE_COMPONENT = _VALID.replace(
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api"}}',
+    b'"bom-ref":"pkg:maven/example/api@1","name":"api","pedigree":'
+    + b'{"variants":[{"type":"library","bom-ref":"pkg:maven/example/api@1"}]}}}',
+    1,
+)
+_MULTI_BOM = (
+    b'{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":'
+    b'{"type":"library","bom-ref":"pkg:maven/example/api@1"}},'
+    b'"components":[{"type":"library","bom-ref":"pkg:maven/example/first@1",'
+    b'"components":[{"type":"library","bom-ref":"pkg:maven/example/shared@1"}]}],'
+    b'"dependencies":[]}\0'
+    b'{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":'
+    b'{"type":"library","bom-ref":"pkg:maven/example/impl@1"}},'
+    b'"components":[{"type":"library","bom-ref":"pkg:maven/example/second@1",'
+    b'"components":[{"type":"library","bom-ref":"pkg:maven/example/shared@1"}]}],'
+    b'"dependencies":[]}'
+)
+_MULTI_VALID = _MULTI_BOM.replace(
+    b'"bom-ref":"pkg:maven/example/shared@1"}]}],"dependencies":[]}',
+    b'"bom-ref":"pkg:maven/example/other-shared@1"}]}],"dependencies":[]}',
+    1,
+)
 
 SEEDS = (
     _VALID,
+    _TOOL_COMPONENT_ROOT,
+    _TOOL_SERVICE_ROOT,
+    _TOOL_NESTED_SERVICE_ROOT,
     _ROOT_MODULE,
     _ROOT_EDGE,
+    _NESTED_COMPONENT,
+    _NESTED_METADATA_COMPONENT,
+    _DUPLICATE_METADATA_COMPONENT,
+    _DUPLICATE_NESTED_COMPONENT,
+    _PEDIGREE_ROOT,
+    _DUPLICATE_PEDIGREE_COMPONENT,
+    _MULTI_BOM,
+    _MULTI_VALID,
     b'{"bomFormat":"CycloneDX","specVersion":"1.6"}',
     b"{invalid json",
 )
@@ -90,14 +172,69 @@ def check_document(document: object) -> None:
     raw_components = document.get("components")
     if not isinstance(raw_components, list):
         raise AssertionError("merged document has no components list")
-    components = cast("list[object]", raw_components)
-    refs: list[object] = [root["bom-ref"]]
-    for raw_component in components:
+
+    refs: list[object] = []
+
+    def collect_component_refs(component: dict[str, object]) -> None:
+        pending = [component]
+        while pending:
+            current = pending.pop()
+            if "bom-ref" in current:
+                refs.append(current["bom-ref"])
+            nested = current.get("components", [])
+            if not isinstance(nested, list):
+                raise AssertionError("nested components is not a list")
+            for child in cast("list[object]", nested):
+                if not isinstance(child, dict):
+                    raise AssertionError("nested component is not an object")
+                pending.append(cast("dict[str, object]", child))
+            raw_pedigree = current.get("pedigree", {})
+            if not isinstance(raw_pedigree, dict):
+                raise AssertionError("component pedigree is not an object")
+            pedigree = cast("dict[str, object]", raw_pedigree)
+            for field in ("ancestors", "descendants", "variants"):
+                related_components = pedigree.get(field, [])
+                if not isinstance(related_components, list):
+                    raise AssertionError(f"pedigree {field} is not a list")
+                for related in cast("list[object]", related_components):
+                    if not isinstance(related, dict):
+                        raise AssertionError(f"pedigree {field} entry is not an object")
+                    pending.append(cast("dict[str, object]", related))
+
+    def collect_service_refs(service: dict[str, object]) -> None:
+        pending = [service]
+        while pending:
+            current = pending.pop()
+            if "bom-ref" in current:
+                refs.append(current["bom-ref"])
+            nested = current.get("services", [])
+            if not isinstance(nested, list):
+                raise AssertionError("nested tool services is not a list")
+            for child in cast("list[object]", nested):
+                if not isinstance(child, dict):
+                    raise AssertionError("nested tool service is not an object")
+                pending.append(cast("dict[str, object]", child))
+
+    collect_component_refs(root)
+    for raw_component in cast("list[object]", raw_components):
         if not isinstance(raw_component, dict):
             raise AssertionError("merged component is not an object")
-        component = cast("dict[str, object]", raw_component)
-        if "bom-ref" in component:
-            refs.append(component["bom-ref"])
+        collect_component_refs(cast("dict[str, object]", raw_component))
+    raw_tools = metadata.get("tools")
+    if isinstance(raw_tools, dict):
+        tool_data = cast("dict[str, object]", raw_tools)
+        for key in ("components", "services"):
+            raw_entries = tool_data.get(key, [])
+            if not isinstance(raw_entries, list):
+                raise AssertionError(f"tool {key} is not a list")
+            for raw_entry in cast("list[object]", raw_entries):
+                if not isinstance(raw_entry, dict):
+                    raise AssertionError(f"tool {key} entry is not an object")
+                entry = cast("dict[str, object]", raw_entry)
+                if key == "components":
+                    collect_component_refs(entry)
+                else:
+                    collect_service_refs(entry)
     require_unique_refs(refs)
 
     raw_dependencies = document.get("dependencies")
@@ -115,7 +252,47 @@ def check_document(document: object) -> None:
 
 def check_input(data: bytes) -> None:
     """Check that each accepted module BOM merges into a consistent graph."""
-    from scripts.maven_merge import Merged, MergeError, ModuleBom, load, merge
+    from scripts.maven_merge import Merged, ModuleBom, load, merge
+    from scripts.maven_refs import MergeError
+
+    def load_module(path: Path) -> object:
+        module, _output = capture_output(lambda: load(str(path), path.name))
+        return module
+
+    if b"\0" in data:
+        first_data, second_data = data.split(b"\0", 1)
+        known_valid_pair = data == _MULTI_BOM
+        known_valid_nonconflicting_pair = data == _MULTI_VALID
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / "first.json", Path(directory) / "second.json"]
+            _ = paths[0].write_bytes(first_data)
+            _ = paths[1].write_bytes(second_data)
+            try:
+                modules = [load_module(path) for path in paths]
+            except MergeError as error:
+                if known_valid_pair or known_valid_nonconflicting_pair:
+                    raise AssertionError(
+                        "known-valid module BOM was rejected"
+                    ) from error
+                return
+            if any(not isinstance(module, ModuleBom) for module in modules):
+                raise AssertionError("load returned an invalid module BOM")
+            try:
+                merged, _output = capture_output(
+                    lambda: merge(cast("list[ModuleBom]", modules), "reactor")
+                )
+            except MergeError as error:
+                if known_valid_pair:
+                    return
+                if known_valid_nonconflicting_pair:
+                    raise AssertionError(
+                        "non-conflicting module BOMs failed to merge"
+                    ) from error
+                return
+        if not isinstance(merged, Merged):
+            raise AssertionError("merge returned outside its documented contract")
+        check_document(merged.document)
+        return
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "bom.json"

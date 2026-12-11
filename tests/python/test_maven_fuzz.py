@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.maven_discovery import ReactorError
-from scripts.maven_merge import MergeError
+from scripts.maven_refs import MergeError
 from tests.python import fuzz_maven_merge, fuzz_maven_pom, fuzz_maven_version
 
 
@@ -85,6 +85,82 @@ class MavenFuzzReplay(unittest.TestCase):
                     },
                     "components": [{"bom-ref": "reactor:root"}],
                     "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        for field in ("ancestors", "descendants", "variants"):
+            with self.subTest(pedigree_field=field), self.assertRaises(AssertionError):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {
+                                "bom-ref": "reactor:root",
+                                "pedigree": {
+                                    field: [{"bom-ref": "reactor:root"}],
+                                },
+                            },
+                        },
+                        "components": [],
+                        "dependencies": [{"ref": "reactor:root"}],
+                    }
+                )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "components": [{"bom-ref": "reactor:root"}],
+                        },
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {"component": {"bom-ref": "reactor:root"}},
+                    "components": [
+                        {
+                            "bom-ref": "pkg:maven/example/lib@1",
+                            "components": [{"bom-ref": "pkg:maven/example/lib@1"}],
+                        }
+                    ],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        for tool_key in ("components", "services"):
+            with self.subTest(tool_key=tool_key), self.assertRaises(AssertionError):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {"bom-ref": "reactor:reactor"},
+                            "tools": {
+                                tool_key: [{"bom-ref": "reactor:reactor"}],
+                            },
+                        },
+                        "components": [],
+                        "dependencies": [{"ref": "reactor:reactor"}],
+                    }
+                )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {"bom-ref": "reactor:reactor"},
+                        "tools": {
+                            "services": [
+                                {
+                                    "name": "generator",
+                                    "services": [
+                                        {"name": "nested", "bom-ref": "reactor:reactor"}
+                                    ],
+                                }
+                            ]
+                        },
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:reactor"}],
                 }
             )
         with patch(
