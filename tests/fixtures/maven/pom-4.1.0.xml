@@ -1,0 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 The Linux Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.1.0">
+  <packaging>pom</packaging>
+</project>
