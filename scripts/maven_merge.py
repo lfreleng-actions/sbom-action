@@ -39,6 +39,15 @@ from datetime import UTC, datetime
 from typing import cast
 
 from scripts.maven_discovery import ReactorError, discover, relative, shown, warn
+from scripts.maven_refs import (
+    MergeError,
+    as_list,
+    as_object,
+    as_ref,
+    check_component_refs,
+    check_module_ref,
+    check_tool_refs,
+)
 from scripts.maven_tools import merge_tools
 
 AUTO = "auto"
@@ -52,51 +61,6 @@ MEASURED_SPEC_VERSIONS = ("1.4", "1.5", "1.6")
 # CycloneDX does not define all rank 0, the strongest.
 STRENGTH = {"optional": 1, "excluded": 2}
 SCOPES = ("required", *STRENGTH)
-
-
-class MergeError(Exception):
-    """A reason the merge cannot produce a document."""
-
-
-def as_list(value: object, name: str, where: str) -> list[object]:
-    """Return ``value`` when it is a list, or fail."""
-    if not isinstance(value, list):
-        raise MergeError(f"{where}: {name} is not a list.")
-    return cast("list[object]", value)
-
-
-def as_object(value: object, name: str, where: str) -> dict[str, object]:
-    """Return ``value`` when it is a mapping, or fail."""
-    if not isinstance(value, dict):
-        raise MergeError(f"{where}: {name} is not an object.")
-    return cast("dict[str, object]", value)
-
-
-def as_ref(value: object, name: str, where: str) -> str:
-    """Return ``value`` when it is a non-empty string, or fail."""
-    if not isinstance(value, str) or not value:
-        raise MergeError(f"{where}: {name} is not a non-empty string.")
-    return value
-
-
-def check_module_ref(ref: str, name: str, where: str) -> None:
-    """Keep module BOM references out of the synthetic root namespace."""
-    if ref.startswith("reactor:"):
-        raise MergeError(f"{where}: {name} uses the reserved reactor: namespace.")
-
-
-def check_nested_component_refs(component: dict[str, object], where: str) -> None:
-    """Keep nested component references out of the synthetic root namespace."""
-    pending = [component]
-    while pending:
-        parent = pending.pop()
-        children = as_list(parent.get("components", []), "nested components", where)
-        for raw_child in children:
-            child = as_object(raw_child, "a nested component", where)
-            if "bom-ref" in child:
-                ref = as_ref(child["bom-ref"], "a component bom-ref", where)
-                check_module_ref(ref, "a component bom-ref", where)
-            pending.append(child)
 
 
 def as_dict(value: object) -> dict[str, object]:
@@ -135,15 +99,14 @@ def load(path: str, where: str) -> ModuleBom:
     module = as_dict(metadata.get("component"))
     ref = as_ref(module.get("bom-ref"), "module bom-ref", where)
     check_module_ref(ref, "module bom-ref", where)
-    check_nested_component_refs(module, where)
+    component_refs: set[str] = set()
+    check_component_refs(module, where, component_refs)
+    check_tool_refs(metadata.get("tools"), where, component_refs)
 
     components: list[dict[str, object]] = []
     for raw in as_list(document.get("components", []), "components", where):
         component = as_object(raw, "a components entry", where)
-        if "bom-ref" in component:
-            component_ref = as_ref(component["bom-ref"], "a component bom-ref", where)
-            check_module_ref(component_ref, "a component bom-ref", where)
-        check_nested_component_refs(component, where)
+        check_component_refs(component, where, component_refs)
         components.append(component)
     edges: list[tuple[str, list[str]]] = []
     for raw in as_list(document.get("dependencies", []), "dependencies", where):
@@ -233,6 +196,12 @@ def merge(boms: list[ModuleBom], root_name: str) -> Merged:
                 if target != source:
                     joined[target] = None
 
+    merged_refs: set[str] = set()
+    for component in [*modules.values(), *third_party.values()]:
+        check_component_refs(component, "merged BOM", merged_refs)
+    tools = merge_tools([bom.tools for bom in boms])
+    check_tool_refs(tools, "merged BOM", merged_refs)
+
     # A purl cannot start 'reactor:', so the root names no module.
     name = root_name or "reactor"
     root = f"reactor:{name}"
@@ -243,7 +212,7 @@ def merge(boms: list[ModuleBom], root_name: str) -> Merged:
         "version": 1,
         "metadata": {
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "tools": merge_tools([bom.tools for bom in boms]),
+            "tools": tools,
             "component": {"type": "application", "bom-ref": root, "name": name},
         },
         "components": [*modules.values(), *third_party.values()],
