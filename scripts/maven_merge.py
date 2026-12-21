@@ -79,6 +79,26 @@ def as_ref(value: object, name: str, where: str) -> str:
     return value
 
 
+def check_module_ref(ref: str, name: str, where: str) -> None:
+    """Keep module BOM references out of the synthetic root namespace."""
+    if ref.startswith("reactor:"):
+        raise MergeError(f"{where}: {name} uses the reserved reactor: namespace.")
+
+
+def check_nested_component_refs(component: dict[str, object], where: str) -> None:
+    """Keep nested component references out of the synthetic root namespace."""
+    pending = [component]
+    while pending:
+        parent = pending.pop()
+        children = as_list(parent.get("components", []), "nested components", where)
+        for raw_child in children:
+            child = as_object(raw_child, "a nested component", where)
+            if "bom-ref" in child:
+                ref = as_ref(child["bom-ref"], "a component bom-ref", where)
+                check_module_ref(ref, "a component bom-ref", where)
+            pending.append(child)
+
+
 def as_dict(value: object) -> dict[str, object]:
     """Return ``value`` when it is a mapping, else an empty one."""
     if isinstance(value, dict):
@@ -113,24 +133,28 @@ def load(path: str, where: str) -> ModuleBom:
         raise MergeError(f"{where} does not name its specVersion.")
     metadata = as_dict(document.get("metadata"))
     module = as_dict(metadata.get("component"))
-    ref = module.get("bom-ref")
-    if not isinstance(ref, str) or not ref:
-        raise MergeError(f"{where} does not name its own module.")
+    ref = as_ref(module.get("bom-ref"), "module bom-ref", where)
+    check_module_ref(ref, "module bom-ref", where)
+    check_nested_component_refs(module, where)
 
     components: list[dict[str, object]] = []
     for raw in as_list(document.get("components", []), "components", where):
         component = as_object(raw, "a components entry", where)
         if "bom-ref" in component:
-            _ = as_ref(component["bom-ref"], "a component bom-ref", where)
+            component_ref = as_ref(component["bom-ref"], "a component bom-ref", where)
+            check_module_ref(component_ref, "a component bom-ref", where)
+        check_nested_component_refs(component, where)
         components.append(component)
     edges: list[tuple[str, list[str]]] = []
     for raw in as_list(document.get("dependencies", []), "dependencies", where):
         entry = as_object(raw, "a dependencies entry", where)
         source = as_ref(entry.get("ref"), "a dependencies ref", where)
-        targets = [
-            as_ref(target, "a dependsOn entry", where)
-            for target in as_list(entry.get("dependsOn", []), "dependsOn", where)
-        ]
+        check_module_ref(source, "a dependencies ref", where)
+        targets: list[str] = []
+        for target in as_list(entry.get("dependsOn", []), "dependsOn", where):
+            target_ref = as_ref(target, "a dependsOn entry", where)
+            check_module_ref(target_ref, "a dependsOn entry", where)
+            targets.append(target_ref)
         edges.append((source, targets))
     return ModuleBom(path, spec, module, metadata.get("tools"), components, edges)
 

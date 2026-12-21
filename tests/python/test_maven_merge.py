@@ -531,6 +531,66 @@ class SbomMergeContract(MergeCase):
                 self.assert_fails()
                 self.assertIn(f"api/target/bom.json: {error}", self.log)
 
+    def test_fails_on_reserved_reactor_references(self) -> None:
+        """A module cannot claim references reserved for the synthetic root."""
+        for location in (
+            "module",
+            "component",
+            "nested component",
+            "metadata component",
+            "source",
+            "target",
+        ):
+            with self.subTest(location=location):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                if location == "module":
+                    module["bom-ref"] = "reactor:reactor"
+                elif location == "component":
+                    cast("list[Document]", bom["components"]).append(
+                        library("reactor:reactor")
+                    )
+                elif location == "nested component":
+                    nested = library(API)
+                    nested["components"] = [library("reactor:reactor")]
+                    cast("list[Document]", bom["components"]).append(nested)
+                elif location == "metadata component":
+                    module["components"] = [library("reactor:reactor")]
+                elif location == "source":
+                    bom["dependencies"] = [{"ref": "reactor:reactor", "dependsOn": []}]
+                else:
+                    bom["dependencies"] = [
+                        {"ref": API, "dependsOn": ["reactor:reactor"]}
+                    ]
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    @unittest.expectedFailure
+    def test_fails_on_duplicate_component_references(self) -> None:
+        """A module BOM cannot repeat refs anywhere in its component trees."""
+        for location in ("metadata component", "top-level component"):
+            with self.subTest(location=location):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                if location == "metadata component":
+                    module["components"] = [library(API)]
+                else:
+                    component = library(GUAVA)
+                    component["components"] = [library(GUAVA)]
+                    cast("list[Document]", bom["components"]).append(component)
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("duplicate component bom-ref", self.log)
+
     def test_names_a_tracked_bom_as_untrusted(self) -> None:
         """The warning says the BOM is tracked, not that no build wrote it."""
         place(self.top, "api", module_bom(API, [], {API: []}))
