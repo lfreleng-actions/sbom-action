@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import unittest
 from itertools import pairwise
+from typing import SupportsIndex, overload
 
-from scripts.maven_version import compare, contains, parse
+from scripts.maven_version import Item, compare, contains, parse
 
 
 class MavenVersion(unittest.TestCase):
@@ -59,6 +60,42 @@ class MavenVersion(unittest.TestCase):
         ):
             with self.subTest(spec=spec, version=version):
                 self.assertEqual(contains(spec, version), held)
+
+    def test_handles_large_and_deep_versions(self) -> None:
+        """Range checks stay total beyond Python's integer and stack limits."""
+        huge_number = "1" * 5000
+        self.assertIs(type(contains("[1,2]", huge_number)), bool)
+        self.assertFalse(contains("[1,2]", huge_number))
+
+        for version in ("a1" * 5000, "1-" * 5000 + "1"):
+            with self.subTest(version=version[:8]):
+                parsed = parse(version)
+                self.assertEqual(compare(parsed, parsed), 0)
+                self.assertTrue(contains(f"[{version}]", version))
+
+    def test_compare_stops_at_first_different_item(self) -> None:
+        """A decisive leading item avoids reading later list elements."""
+
+        class CountingList(list[Item]):
+            reads: int
+
+            def __init__(self, values: list[int]) -> None:
+                super().__init__(values)
+                self.reads = 0
+
+            @overload
+            def __getitem__(self, index: SupportsIndex, /) -> Item: ...
+
+            @overload
+            def __getitem__(self, index: slice, /) -> list[Item]: ...
+
+            def __getitem__(self, index: SupportsIndex | slice, /) -> Item | list[Item]:  # pyright: ignore[reportImplicitOverride]
+                self.reads += 1
+                return super().__getitem__(index)
+
+        left = CountingList([1, *([2] * 5000)])
+        self.assertEqual(compare(left, parse("2." + ".2" * 5000)), -1)
+        self.assertEqual(left.reads, 1)
 
 
 if __name__ == "__main__":

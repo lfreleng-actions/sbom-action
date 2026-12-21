@@ -10,8 +10,8 @@ maven-artifact's VersionRange, Restriction and ComparableVersion.
 
 from __future__ import annotations
 
-from itertools import zip_longest
 from typing import TypeAlias, TypeVar
+from unicodedata import decimal
 
 # An int, a qualifier, or a nested list after a '-' or digit change.
 Item: TypeAlias = "int | str | list[Item]"
@@ -51,24 +51,70 @@ def is_null(item: Item) -> bool:
     return not item
 
 
+def number(text: str) -> int:
+    """Convert decimal digits without Python's string-to-int length cap."""
+    value: int = 0
+    for start in range(0, len(text), 1000):
+        digits = text[start : start + 1000]
+        chunk: int = 0
+        factor: int = 1
+        for digit in digits:
+            chunk = chunk * 10 + decimal(digit)
+            factor *= 10
+        value = value * factor + chunk
+    return value
+
+
 def compare(left: Item, right: Item | None) -> int:
     """Compare two parsed items; None stands for a missing one."""
-    if isinstance(left, int):
-        if right is None:
-            return int(left != 0)
-        return sign(left, right) if isinstance(right, int) else 1
-    if isinstance(left, str):
-        if right is None:
-            return sign(rank(left), RELEASE)
-        return sign(rank(left), rank(right)) if isinstance(right, str) else -1
-    if right is None:
-        return next((r for r in (compare(i, None) for i in left) if r), 0)
-    if not isinstance(right, list):
-        return -1 if isinstance(right, int) else 1
-    for mine, theirs in zip_longest(left, right):
-        result = -compare(theirs, None) if mine is None else compare(mine, theirs)
+    pending: list[tuple[Item | None, Item | None, int, int | None]] = [
+        (left, right, 1, None)
+    ]
+    while pending:
+        mine, theirs, direction, index = pending.pop()
+        if index is not None:
+            assert isinstance(mine, list)
+            if isinstance(theirs, list):
+                length = max(len(mine), len(theirs))
+                if index >= length:
+                    continue
+                if index + 1 < length:
+                    pending.append((mine, theirs, direction, index + 1))
+                if index < len(mine):
+                    other = theirs[index] if index < len(theirs) else None
+                    pending.append((mine[index], other, direction, None))
+                else:
+                    pending.append((theirs[index], None, -direction, None))
+            elif theirs is None:
+                if index >= len(mine):
+                    continue
+                if index + 1 < len(mine):
+                    pending.append((mine, None, direction, index + 1))
+                pending.append((mine[index], None, direction, None))
+            else:
+                raise AssertionError("Invalid list comparison frame")
+            continue
+        assert mine is not None
+        if isinstance(mine, list):
+            if isinstance(theirs, list) or theirs is None:
+                pending.append((mine, theirs, direction, 0))
+                continue
+            return direction * (-1 if isinstance(theirs, int) else 1)
+        if isinstance(mine, int):
+            if theirs is None:
+                result = int(mine != 0)
+            elif isinstance(theirs, int):
+                result = sign(mine, theirs)
+            else:
+                result = 1
+        elif theirs is None:
+            result = sign(rank(mine), RELEASE)
+        elif isinstance(theirs, str):
+            result = sign(rank(mine), rank(theirs))
+        else:
+            result = -1
         if result:
-            return result
+            return direction * result
     return 0
 
 
@@ -89,7 +135,7 @@ def parse(version: str) -> list[Item]:
         current = inner
 
     def item(numeric: bool, text: str) -> Item:
-        return int(text) if numeric else qualifier(text, False)
+        return number(text) if numeric else qualifier(text, False)
 
     for index, char in enumerate(version):
         if char in ".-":
