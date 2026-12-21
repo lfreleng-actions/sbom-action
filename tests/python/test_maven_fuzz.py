@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.maven_discovery import ReactorError
-from scripts.maven_merge import MergeError
+from scripts.maven_refs import MergeError
 from tests.python import fuzz_maven_merge, fuzz_maven_pom, fuzz_maven_version
 
 
@@ -85,6 +85,338 @@ class MavenFuzzReplay(unittest.TestCase):
                     },
                     "components": [{"bom-ref": "reactor:root"}],
                     "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "experimental": {
+                                "unrecognizedType": {
+                                    "items": [{"payload": {"bom-ref": "reactor:other"}}]
+                                }
+                            },
+                        },
+                    },
+                    "components": [{"bom-ref": "pkg:maven/example/api@1"}],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        organization_fields = (
+            {"supplier": {"name": "supplier", "bom-ref": "reactor:other"}},
+            {"manufacturer": {"name": "maker", "bom-ref": "reactor:other"}},
+            {
+                "supplier": {
+                    "name": "supplier",
+                    "contact": [{"name": "contact", "bom-ref": "reactor:other"}],
+                }
+            },
+            {
+                "manufacturer": {
+                    "name": "maker",
+                    "contact": [{"name": "contact", "bom-ref": "reactor:other"}],
+                }
+            },
+            {"authors": [{"name": "author", "bom-ref": "reactor:other"}]},
+            {"supplier": {"name": "supplier", "bom-ref": "pkg:maven/example/api@1"}},
+            {"manufacturer": {"name": "maker", "bom-ref": "pkg:maven/example/api@1"}},
+            {
+                "supplier": {
+                    "name": "supplier",
+                    "contact": [
+                        {"name": "contact", "bom-ref": "pkg:maven/example/api@1"}
+                    ],
+                }
+            },
+            {
+                "manufacturer": {
+                    "name": "maker",
+                    "contact": [
+                        {"name": "contact", "bom-ref": "pkg:maven/example/api@1"}
+                    ],
+                }
+            },
+            {"authors": [{"name": "author", "bom-ref": "pkg:maven/example/api@1"}]},
+        )
+        for component_fields in organization_fields:
+            with (
+                self.subTest(component_fields=component_fields),
+                self.assertRaises(AssertionError),
+            ):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {
+                                "bom-ref": "reactor:root",
+                                **component_fields,
+                            },
+                        },
+                        "components": [{"bom-ref": "pkg:maven/example/api@1"}],
+                        "dependencies": [{"ref": "reactor:root"}],
+                    }
+                )
+        for field_value in (
+            {"data": [{"bom-ref": "reactor:root"}]},
+            {"modelCard": {"bom-ref": "reactor:root"}},
+            {
+                "modelCard": {
+                    "modelParameters": {
+                        "datasets": [{"bom-ref": "reactor:root"}],
+                    },
+                },
+            },
+            {"data": [{"bom-ref": "pkg:maven/example/api@1"}]},
+            {"modelCard": {"bom-ref": "pkg:maven/example/api@1"}},
+            {
+                "modelCard": {
+                    "modelParameters": {
+                        "datasets": [{"bom-ref": "pkg:maven/example/api@1"}],
+                    },
+                },
+            },
+        ):
+            with (
+                self.subTest(field_value=field_value),
+                self.assertRaises(AssertionError),
+            ):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {
+                                "bom-ref": "reactor:root",
+                                **field_value,
+                            },
+                        },
+                        "components": [
+                            {"bom-ref": "pkg:maven/example/api@1"},
+                        ],
+                        "dependencies": [{"ref": "reactor:root"}],
+                    }
+                )
+        for evidence_license in (
+            {"license": {"id": "MIT", "bom-ref": "reactor:root"}},
+            {"expression": "MIT", "bom-ref": "reactor:root"},
+        ):
+            with (
+                self.subTest(evidence_license=evidence_license),
+                self.assertRaises(AssertionError),
+            ):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {
+                                "bom-ref": "reactor:root",
+                                "evidence": {"licenses": [evidence_license]},
+                            },
+                        },
+                        "components": [],
+                        "dependencies": [{"ref": "reactor:root"}],
+                    }
+                )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "evidence": {"occurrences": [{"bom-ref": "reactor:root"}]},
+                        }
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "licenses": [
+                                {"expression": "MIT", "bom-ref": "reactor:root"}
+                            ],
+                        }
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "licenses": [
+                                {"license": {"id": "MIT", "bom-ref": "reactor:root"}}
+                            ],
+                        }
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {"bom-ref": "reactor:root"},
+                        "tools": {
+                            "services": [
+                                {
+                                    "name": "generator",
+                                    "services": [
+                                        {
+                                            "name": "nested",
+                                            "bom-ref": "pkg:maven/example/service@1",
+                                            "licenses": [
+                                                {
+                                                    "license": {
+                                                        "id": "MIT",
+                                                        "bom-ref": (
+                                                            "pkg:maven/example/service@1"
+                                                        ),
+                                                    }
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {"component": {"bom-ref": "reactor:root"}},
+                    "components": [
+                        {
+                            "bom-ref": "pkg:maven/example/lib@1",
+                            "licenses": [
+                                {
+                                    "license": {
+                                        "id": "MIT",
+                                        "bom-ref": "pkg:maven/example/lib@1",
+                                    }
+                                }
+                            ],
+                        }
+                    ],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        for field in ("ancestors", "descendants", "variants"):
+            with self.subTest(pedigree_field=field), self.assertRaises(AssertionError):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {
+                                "bom-ref": "reactor:root",
+                                "pedigree": {
+                                    field: [{"bom-ref": "reactor:root"}],
+                                },
+                            },
+                        },
+                        "components": [],
+                        "dependencies": [{"ref": "reactor:root"}],
+                    }
+                )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {
+                            "bom-ref": "reactor:root",
+                            "components": [{"bom-ref": "reactor:root"}],
+                        },
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {"component": {"bom-ref": "reactor:root"}},
+                    "components": [
+                        {
+                            "bom-ref": "pkg:maven/example/lib@1",
+                            "components": [{"bom-ref": "pkg:maven/example/lib@1"}],
+                        }
+                    ],
+                    "dependencies": [{"ref": "reactor:root"}],
+                }
+            )
+        for tool_key in ("components", "services"):
+            with self.subTest(tool_key=tool_key), self.assertRaises(AssertionError):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {"bom-ref": "reactor:reactor"},
+                            "tools": {
+                                tool_key: [{"bom-ref": "reactor:reactor"}],
+                            },
+                        },
+                        "components": [],
+                        "dependencies": [{"ref": "reactor:reactor"}],
+                    }
+                )
+        for provider in (
+            {"name": "vendor", "bom-ref": "reactor:other"},
+            {"name": "vendor", "bom-ref": "pkg:maven/example/api@1"},
+            {
+                "name": "vendor",
+                "contact": [{"name": "contact", "bom-ref": "reactor:other"}],
+            },
+            {
+                "name": "vendor",
+                "contact": [{"name": "contact", "bom-ref": "pkg:maven/example/api@1"}],
+            },
+        ):
+            with self.subTest(provider=provider), self.assertRaises(AssertionError):
+                fuzz_maven_merge.check_document(
+                    {
+                        "metadata": {
+                            "component": {"bom-ref": "reactor:reactor"},
+                            "tools": {
+                                "services": [
+                                    {
+                                        "name": "generator",
+                                        "services": [
+                                            {"name": "nested", "provider": provider}
+                                        ],
+                                    }
+                                ]
+                            },
+                        },
+                        "components": [{"bom-ref": "pkg:maven/example/api@1"}],
+                        "dependencies": [{"ref": "reactor:reactor"}],
+                    }
+                )
+        with self.assertRaises(AssertionError):
+            fuzz_maven_merge.check_document(
+                {
+                    "metadata": {
+                        "component": {"bom-ref": "reactor:reactor"},
+                        "tools": {
+                            "services": [
+                                {
+                                    "name": "generator",
+                                    "services": [
+                                        {"name": "nested", "bom-ref": "reactor:reactor"}
+                                    ],
+                                }
+                            ]
+                        },
+                    },
+                    "components": [],
+                    "dependencies": [{"ref": "reactor:reactor"}],
                 }
             )
         with patch(

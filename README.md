@@ -1707,6 +1707,13 @@ including one whose `components` or `dependencies` hold an entry that
 is not an object, or whose `bom-ref`, `ref` or `dependsOn` entries are
 not non-empty strings; the merge never drops such an entry.
 
+The merge also rejects duplicate `bom-ref` definitions and definitions
+in the reserved `reactor:` namespace, including references in nested
+objects. To bound validation work, each input BOM may contain up to
+1,000,000 JSON nodes; a larger BOM fails the merge. The merge allows up
+to three times that node limit per input BOM in the output, accounting
+for normalized tools and the generated wrapper.
+
 ### Inputs in merge mode
 
 Merge mode needs `backend: cyclonedx`, and `dependency_manager` set to

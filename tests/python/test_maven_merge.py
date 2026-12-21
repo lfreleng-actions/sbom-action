@@ -21,6 +21,7 @@ from typing import cast
 from unittest import mock
 
 from scripts import maven_guard, maven_merge
+from scripts.maven_refs import MergeError, check_bom_refs
 
 ROOT_NAME = "example/project"
 
@@ -195,6 +196,38 @@ class MergeCase(unittest.TestCase):
 
 class SbomMerge(MergeCase):
     """The cases carried over from java-workflows' merge step."""
+
+    def test_merges_modules_with_individual_node_budgets(self) -> None:
+        """Two valid modules may exceed one input's reference-walk budget."""
+        for module, ref in (("api", API), ("impl", IMPL)):
+            bom = module_bom(ref, [], {})
+            metadata = cast("Document", bom["metadata"])
+            component = cast("Document", metadata["component"])
+            component["properties"] = [
+                {"name": f"property-{index}", "value": "value"}
+                for index in range(200_000)
+            ]
+            place(self.top, module, bom)
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertEqual(len(self.components()), 2)
+
+    def test_merges_a_module_above_the_old_reference_budget(self) -> None:
+        """A valid module can exceed the former 100,000-node budget."""
+        bom = module_bom(API, [], {})
+        metadata = cast("Document", bom["metadata"])
+        component = cast("Document", metadata["component"])
+        component["properties"] = [
+            {"name": f"property-{index}", "value": "value"} for index in range(40_000)
+        ]
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_passes()
+        self.assertEqual(len(self.components()), 1)
 
     def test_merges_the_modules_into_one_graph(self) -> None:
         """Each module once and unscoped, each library once, edges joined."""
@@ -513,7 +546,7 @@ class SbomMergeContract(MergeCase):
         """A malformed entry fails the merge instead of going missing."""
         cases: list[tuple[str, list[object], str]] = [
             ("components", [None], "a components entry is not an object"),
-            ("components", [{"bom-ref": 7}], "a component bom-ref is not"),
+            ("components", [{"bom-ref": 7}], "bom-ref is not"),
             ("dependencies", [None], "a dependencies entry is not an object"),
             ("dependencies", [{"dependsOn": []}], "a dependencies ref is not"),
             ("dependencies", [{"ref": 7}], "a dependencies ref is not"),
@@ -538,6 +571,21 @@ class SbomMergeContract(MergeCase):
             "component",
             "nested component",
             "metadata component",
+            "module license",
+            "module expression license",
+            "component license",
+            "module evidence occurrence",
+            "component evidence occurrence",
+            "module evidence license",
+            "component evidence license",
+            "tool service evidence occurrence",
+            "tool service evidence license",
+            "component data",
+            "component model card",
+            "component model card dataset",
+            "tool component",
+            "tool service",
+            "nested tool service",
             "source",
             "target",
         ):
@@ -552,11 +600,131 @@ class SbomMergeContract(MergeCase):
                         library("reactor:reactor")
                     )
                 elif location == "nested component":
-                    nested = library(API)
+                    nested = library(GUAVA)
                     nested["components"] = [library("reactor:reactor")]
                     cast("list[Document]", bom["components"]).append(nested)
                 elif location == "metadata component":
                     module["components"] = [library("reactor:reactor")]
+                elif location == "module license":
+                    module["licenses"] = [
+                        {"license": {"id": "MIT", "bom-ref": "reactor:reactor"}}
+                    ]
+                elif location == "module expression license":
+                    module["licenses"] = [
+                        {"expression": "MIT", "bom-ref": "reactor:reactor"}
+                    ]
+                elif location == "component license":
+                    component = library(GUAVA)
+                    component["licenses"] = [
+                        {"license": {"id": "MIT", "bom-ref": "reactor:reactor"}}
+                    ]
+                    cast("list[Document]", bom["components"]).append(component)
+                elif location in (
+                    "module evidence occurrence",
+                    "component evidence occurrence",
+                ):
+                    evidence_component = (
+                        module
+                        if location == "module evidence occurrence"
+                        else library(GUAVA)
+                    )
+                    evidence_component["evidence"] = {
+                        "occurrences": [
+                            {
+                                "bom-ref": "reactor:reactor",
+                                "location": "src/Main.java",
+                            }
+                        ]
+                    }
+                    if location == "component evidence occurrence":
+                        cast("list[Document]", bom["components"]).append(
+                            evidence_component
+                        )
+                elif location in (
+                    "module evidence license",
+                    "component evidence license",
+                ):
+                    evidence_component = (
+                        module
+                        if location == "module evidence license"
+                        else library(GUAVA)
+                    )
+                    evidence_component["evidence"] = {
+                        "licenses": [
+                            {"license": {"id": "MIT", "bom-ref": "reactor:reactor"}}
+                        ]
+                    }
+                    if location == "component evidence license":
+                        cast("list[Document]", bom["components"]).append(
+                            evidence_component
+                        )
+                elif location == "tool service evidence occurrence":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {
+                            "name": "generator",
+                            "evidence": {
+                                "occurrences": [
+                                    {
+                                        "bom-ref": "reactor:reactor",
+                                        "location": "src/Main.java",
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                elif location == "tool service evidence license":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {
+                            "name": "generator",
+                            "evidence": {
+                                "licenses": [
+                                    {
+                                        "license": {
+                                            "id": "MIT",
+                                            "bom-ref": "reactor:reactor",
+                                        }
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                elif location == "component data":
+                    module["data"] = [{"bom-ref": "reactor:reactor"}]
+                elif location == "component model card":
+                    module["modelCard"] = {"bom-ref": "reactor:reactor"}
+                elif location == "component model card dataset":
+                    module["modelCard"] = {
+                        "modelParameters": {
+                            "datasets": [
+                                {
+                                    "type": "dataset",
+                                    "name": "training",
+                                    "bom-ref": "reactor:reactor",
+                                }
+                            ]
+                        }
+                    }
+                elif location == "tool component":
+                    cast("Document", metadata["tools"])["components"] = [
+                        {
+                            "type": "application",
+                            "name": "generator",
+                            "bom-ref": "reactor:reactor",
+                        }
+                    ]
+                elif location == "tool service":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {"name": "generator", "bom-ref": "reactor:reactor"}
+                    ]
+                elif location == "nested tool service":
+                    cast("Document", metadata["tools"])["services"] = [
+                        {
+                            "name": "generator",
+                            "services": [
+                                {"name": "nested", "bom-ref": "reactor:reactor"}
+                            ],
+                        }
+                    ]
                 elif location == "source":
                     bom["dependencies"] = [{"ref": "reactor:reactor", "dependsOn": []}]
                 else:
@@ -570,26 +738,401 @@ class SbomMergeContract(MergeCase):
                 self.assert_fails()
                 self.assertIn("reserved reactor: namespace", self.log)
 
-    @unittest.expectedFailure
+    def test_checks_references_at_arbitrary_depth(self) -> None:
+        """Unknown extension objects cannot reuse retained BOM references."""
+        for ref, expected in (
+            ("reactor:reactor", "reserved reactor: namespace"),
+            (API, "duplicate bom-ref"),
+        ):
+            with self.subTest(ref=ref):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                module["futureExtension"] = {
+                    "newObjectType": {"items": [{"payload": {"bom-ref": ref}}]}
+                }
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn(expected, self.log)
+
+    def test_bounds_reference_walk_size(self) -> None:
+        """A wide BOM cannot grow the iterative reference walk without bound."""
+        with self.assertRaisesRegex(MergeError, "node limit"):
+            check_bom_refs(
+                cast("object", [{}] * 100_000),
+                "module/bom.json",
+                set(),
+                max_nodes=100_000,
+            )
+
+    def test_fails_on_reserved_license_references_in_tool_services(self) -> None:
+        """Tool service licenses cannot claim references reserved for the root."""
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                bom = module_bom(API, [], {API: []})
+                tools = cast("Document", cast("Document", bom["metadata"])["tools"])
+                service: Document = {
+                    "name": "generator",
+                    "licenses": [
+                        {
+                            "license": {
+                                "id": "MIT",
+                                "bom-ref": "reactor:reactor",
+                            }
+                        }
+                    ],
+                }
+                if nested:
+                    service = {"name": "generator", "services": [service]}
+                tools["services"] = [service]
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_reserved_provider_references_in_tool_services(self) -> None:
+        """Tool service providers and contacts cannot claim the root ref."""
+        cases: list[Document] = [
+            {"provider": {"name": "vendor", "bom-ref": "reactor:reactor"}},
+            {
+                "provider": {
+                    "name": "vendor",
+                    "contact": [{"name": "contact", "bom-ref": "reactor:reactor"}],
+                }
+            },
+        ]
+        for nested in (False, True):
+            for provider_fields in cases:
+                with self.subTest(nested=nested, provider_fields=provider_fields):
+                    bom = module_bom(API, [], {API: []})
+                    tools = cast("Document", cast("Document", bom["metadata"])["tools"])
+                    service: Document = {"name": "generator", **provider_fields}
+                    if nested:
+                        service = {"name": "generator", "services": [service]}
+                    tools["services"] = [service]
+                    place(self.top, "api", bom)
+
+                    _ = self.merge()
+
+                    self.assert_fails()
+                    self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_duplicate_provider_references_in_tool_services(self) -> None:
+        """Tool service provider and contact refs share the uniqueness set."""
+        cases: list[Document] = [
+            {"provider": {"name": "vendor", "bom-ref": API}},
+            {
+                "provider": {
+                    "name": "vendor",
+                    "contact": [{"name": "contact", "bom-ref": API}],
+                }
+            },
+        ]
+        for nested in (False, True):
+            for provider_fields in cases:
+                with self.subTest(nested=nested, provider_fields=provider_fields):
+                    bom = module_bom(API, [], {API: []})
+                    tools = cast("Document", cast("Document", bom["metadata"])["tools"])
+                    service: Document = {"name": "generator", **provider_fields}
+                    if nested:
+                        service = {"name": "generator", "services": [service]}
+                    tools["services"] = [service]
+                    place(self.top, "api", bom)
+
+                    _ = self.merge()
+
+                    self.assert_fails()
+                    self.assertIn("duplicate", self.log)
+                    self.assertIn(API, self.log)
+
+    def test_fails_on_reserved_component_organization_references(self) -> None:
+        """Organizations, contacts, and authors cannot claim the root ref."""
+        cases: list[Document] = [
+            {"supplier": {"name": "supplier", "bom-ref": "reactor:reactor"}},
+            {"manufacturer": {"name": "maker", "bom-ref": "reactor:reactor"}},
+            {
+                "supplier": {
+                    "name": "supplier",
+                    "contact": [{"name": "contact", "bom-ref": "reactor:reactor"}],
+                }
+            },
+            {
+                "manufacturer": {
+                    "name": "manufacturer",
+                    "contact": [{"name": "contact", "bom-ref": "reactor:reactor"}],
+                }
+            },
+            {"authors": [{"name": "author", "bom-ref": "reactor:reactor"}]},
+        ]
+        for component_fields in cases:
+            with self.subTest(component_fields=component_fields):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                module.update(component_fields)
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_duplicate_component_organization_references(self) -> None:
+        """Organization, contact, and author refs share component uniqueness."""
+        cases: list[Document] = [
+            {"supplier": {"name": "supplier", "bom-ref": API}},
+            {"manufacturer": {"name": "maker", "bom-ref": API}},
+            {
+                "supplier": {
+                    "name": "supplier",
+                    "contact": [{"name": "contact", "bom-ref": API}],
+                }
+            },
+            {
+                "manufacturer": {
+                    "name": "manufacturer",
+                    "contact": [{"name": "contact", "bom-ref": API}],
+                }
+            },
+            {"authors": [{"name": "author", "bom-ref": API}]},
+        ]
+        for component_fields in cases:
+            with self.subTest(component_fields=component_fields):
+                bom = module_bom(API, [], {API: []})
+                nested = library(GUAVA)
+                nested.update(component_fields)
+                cast("list[Document]", bom["components"]).append(nested)
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("duplicate", self.log)
+                self.assertIn(API, self.log)
+
     def test_fails_on_duplicate_component_references(self) -> None:
         """A module BOM cannot repeat refs anywhere in its component trees."""
-        for location in ("metadata component", "top-level component"):
+        for location in (
+            "metadata component",
+            "top-level component",
+            "module license",
+            "module expression license",
+            "component license",
+            "module evidence occurrence",
+            "component evidence occurrence",
+            "module evidence license",
+            "module evidence expression license",
+            "component evidence license",
+            "component evidence expression license",
+            "tool service evidence occurrence",
+            "module data",
+            "module model card",
+            "module model card dataset",
+        ):
             with self.subTest(location=location):
                 bom = module_bom(API, [], {API: []})
                 metadata = cast("Document", bom["metadata"])
                 module = cast("Document", metadata["component"])
                 if location == "metadata component":
                     module["components"] = [library(API)]
-                else:
+                elif location == "top-level component":
                     component = library(GUAVA)
                     component["components"] = [library(GUAVA)]
                     cast("list[Document]", bom["components"]).append(component)
+                elif location == "module license":
+                    module["licenses"] = [{"license": {"id": "MIT", "bom-ref": API}}]
+                elif location == "module expression license":
+                    module["licenses"] = [{"expression": "MIT", "bom-ref": API}]
+                elif location == "component license":
+                    component = library(GUAVA)
+                    component["licenses"] = [
+                        {"license": {"id": "MIT", "bom-ref": GUAVA}}
+                    ]
+                    cast("list[Document]", bom["components"]).append(component)
+                elif location in (
+                    "module evidence license",
+                    "module evidence expression license",
+                    "component evidence license",
+                    "component evidence expression license",
+                ):
+                    evidence_component = (
+                        module if location.startswith("module") else library(GUAVA)
+                    )
+                    evidence_license: Document
+                    if "expression" in location:
+                        evidence_license = {"expression": "MIT", "bom-ref": API}
+                    else:
+                        evidence_license = {"license": {"id": "MIT", "bom-ref": API}}
+                    evidence_component["evidence"] = {"licenses": [evidence_license]}
+                    if location.startswith("component"):
+                        cast("list[Document]", bom["components"]).append(
+                            evidence_component
+                        )
+                elif location == "tool service evidence occurrence":
+                    cast("Document", cast("Document", bom["metadata"])["tools"])[
+                        "services"
+                    ] = [
+                        {
+                            "name": "generator",
+                            "evidence": {
+                                "occurrences": [
+                                    {"bom-ref": API, "location": "src/Main.java"}
+                                ]
+                            },
+                        }
+                    ]
+                elif location == "module data":
+                    module["data"] = [{"bom-ref": API}]
+                elif location == "module model card":
+                    module["modelCard"] = {"bom-ref": API}
+                elif location == "module model card dataset":
+                    module["modelCard"] = {
+                        "modelParameters": {
+                            "datasets": [
+                                {
+                                    "type": "dataset",
+                                    "name": "training",
+                                    "bom-ref": API,
+                                }
+                            ]
+                        }
+                    }
+                else:
+                    evidence_component = (
+                        module if location.startswith("module") else library(GUAVA)
+                    )
+                    evidence_component["evidence"] = {
+                        "occurrences": [{"bom-ref": API, "location": "src/Main.java"}]
+                    }
+                    if location.startswith("component"):
+                        cast("list[Document]", bom["components"]).append(
+                            evidence_component
+                        )
                 place(self.top, "api", bom)
 
                 _ = self.merge()
 
                 self.assert_fails()
-                self.assertIn("duplicate component bom-ref", self.log)
+                self.assertIn("duplicate bom-ref", self.log)
+
+    def test_fails_on_duplicate_license_references_in_tool_services(self) -> None:
+        """Tool service licenses share the reference uniqueness set."""
+        shared = "pkg:maven/example/license@1"
+        bom = module_bom(API, [], {API: []})
+        tools = cast("Document", cast("Document", bom["metadata"])["tools"])
+        tools["services"] = [
+            {
+                "name": "generator",
+                "services": [
+                    {
+                        "name": "nested",
+                        "bom-ref": shared,
+                        "licenses": [{"license": {"id": "MIT", "bom-ref": shared}}],
+                    }
+                ],
+            }
+        ]
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate bom-ref", self.log)
+
+    def test_fails_on_reserved_references_in_component_pedigree(self) -> None:
+        """A module cannot claim the root ref in retained pedigree components."""
+        for field in ("ancestors", "descendants", "variants"):
+            with self.subTest(field=field):
+                bom = module_bom(API, [], {API: []})
+                metadata = cast("Document", bom["metadata"])
+                module = cast("Document", metadata["component"])
+                module["pedigree"] = {field: [library("reactor:reactor")]}
+                place(self.top, "api", bom)
+
+                _ = self.merge()
+
+                self.assert_fails()
+                self.assertIn("reserved reactor: namespace", self.log)
+
+    def test_fails_on_duplicate_references_in_component_pedigree(self) -> None:
+        """A component pedigree cannot repeat an existing component ref."""
+        bom = module_bom(API, [], {API: []})
+        metadata = cast("Document", bom["metadata"])
+        module = cast("Document", metadata["component"])
+        module["pedigree"] = {
+            "ancestors": [
+                {
+                    "type": "library",
+                    "bom-ref": GUAVA,
+                    "pedigree": {"variants": [{"type": "library", "bom-ref": API}]},
+                }
+            ]
+        }
+        cast("list[Document]", bom["components"]).append(library(GUAVA))
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate bom-ref", self.log)
+
+    def test_fails_on_duplicate_nested_tool_service_references(self) -> None:
+        """A tool service tree cannot repeat a reference."""
+        shared = "pkg:maven/example/service@1"
+        bom = module_bom(API, [], {})
+        metadata = cast("Document", bom["metadata"])
+        tools = cast("Document", metadata["tools"])
+        tools["services"] = [
+            {
+                "name": "generator",
+                "bom-ref": shared,
+                "services": [{"name": "nested", "bom-ref": shared}],
+            }
+        ]
+        place(self.top, "api", bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate bom-ref", self.log)
+        self.assertIn(shared, self.log)
+
+    def test_fails_on_nested_references_shared_across_modules(self) -> None:
+        """A merged BOM cannot repeat refs nested in separate module BOMs."""
+        shared = "pkg:maven/example/shared@1"
+        first = library("pkg:maven/example/first@1")
+        first["components"] = [library(shared)]
+        second = library("pkg:maven/example/second@1")
+        second["components"] = [library(shared)]
+        place(self.top, "api", module_bom(API, [first], {API: []}))
+        place(self.top, "impl", module_bom(IMPL, [second], {IMPL: []}))
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate bom-ref", self.log)
+        self.assertIn(shared, self.log)
+
+    def test_fails_on_tool_references_shared_across_modules(self) -> None:
+        """A merged BOM cannot repeat tool refs from separate modules."""
+        shared = "pkg:maven/example/generator@1"
+        for module, ref in (("api", API), ("impl", IMPL)):
+            bom = module_bom(ref, [], {})
+            cast("Document", cast("Document", bom["metadata"])["tools"])[
+                "components"
+            ] = [{"type": "application", "name": module, "bom-ref": shared}]
+            place(self.top, module, bom)
+
+        _ = self.merge()
+
+        self.assert_fails()
+        self.assertIn("duplicate bom-ref", self.log)
+        self.assertIn(shared, self.log)
 
     def test_names_a_tracked_bom_as_untrusted(self) -> None:
         """The warning says the BOM is tracked, not that no build wrote it."""
