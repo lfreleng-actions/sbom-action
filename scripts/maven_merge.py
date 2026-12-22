@@ -299,6 +299,8 @@ def check_gaps(
             + f" {', '.join(names)}."
             + " Bind cyclonedx-maven-plugin makeBom in every module, or set"
             + " merge_missing_policy to 'warn' to merge the rest."
+            + " A module that sets maven.deploy.skip writes no BOM unless"
+            + " the build passes -Dcyclonedx.skipNotDeployed=false."
             + hint
         )
     for name in names:
