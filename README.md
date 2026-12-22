@@ -1602,13 +1602,13 @@ these ways:
 - It needs no JDK, no Maven and no network: the BOMs are already on
   disk.
 - `makeBom` also skips a module that sets `maven.deploy.skip` unless the
-build passes `-Dcyclonedx.skipNotDeployed=false`. Without that flag,
-such a module leaves a gap that fails the merge under the default
-`merge_missing_policy: fail` (see [Discovery](#discovery)); under
-`merge_missing_policy: warn` the merge proceeds and represents it as
-a scoped component in the BOMs of dependent modules, not as a reactor
-module. On opendaylight/netconf these are the shaded jars,
-`shaded-sshd-jar` and `shaded-exificient-jar`.
+  build passes `-Dcyclonedx.skipNotDeployed=false`. Without that flag,
+  such a module leaves a gap that fails the merge under the default
+  `merge_missing_policy: fail` (see [Discovery](#discovery)); under
+  `merge_missing_policy: warn` the merge proceeds and represents it as
+  a scoped component in the BOMs of dependent modules, not as a reactor
+  module. On opendaylight/netconf these are the shaded jars,
+  `shaded-sshd-jar` and `shaded-exificient-jar`.
 
 ### Discovery
 

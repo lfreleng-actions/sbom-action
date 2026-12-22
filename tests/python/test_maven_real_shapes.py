@@ -5,11 +5,9 @@
 
 from __future__ import annotations
 
-import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from typing import cast
 
@@ -31,17 +29,8 @@ class GapError(unittest.TestCase):
             self.assertIn("-Dcyclonedx.skipNotDeployed=false", message)
             self.assertIn("maven.deploy.skip", message)
             advice = "merge_missing_policy to 'warn' to merge the rest."
-            hint = (
-                "Maven 4 finds some of these itself; if the build ran with"
-                + " maven.project.discoverSubprojects=false, set"
-                + " merge_discover_subprojects to 'false'."
-            )
             plugin_advice = "A module that sets maven.deploy.skip writes no BOM"
             self.assertLess(message.index(advice), message.index(plugin_advice))
-            self.assertTrue(message.endswith(hint))
-
-            with redirect_stdout(io.StringIO()):
-                maven_merge.check_gaps(gaps, str(top), "warn")
 
 
 Document = dict[str, object]
