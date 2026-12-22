@@ -1707,6 +1707,13 @@ including one whose `components` or `dependencies` hold an entry that
 is not an object, or whose `bom-ref`, `ref` or `dependsOn` entries are
 not non-empty strings; the merge never drops such an entry.
 
+The merge also rejects duplicate `bom-ref` definitions and definitions
+in the reserved `reactor:` namespace, including references in nested
+objects. To bound validation work, each input BOM may contain up to
+1,000,000 JSON nodes; a larger BOM fails the merge. The merge allows up
+to three times that node limit per input BOM in the output, accounting
+for normalized tools and the generated wrapper.
+
 ### Inputs in merge mode
 
 Merge mode needs `backend: cyclonedx`, and `dependency_manager` set to
@@ -1827,6 +1834,14 @@ a scratch directory under `RUNNER_TEMP` and moves the XML into place.
 Writing the JSON into the output directory instead
 would leave behind a document the caller did not request, which the
 `sbom-cyclonedx.*` artifact glob would then collect.
+
+### Maven fuzzing
+
+The Maven helper harnesses fuzz version ranges, POM parsing and module
+BOM merging. With Atheris installed locally, run one with
+`python tests/python/fuzz_maven_version.py -runs=1000`; the POM and
+merge harnesses have the same invocation pattern. The unit suite replays
+their embedded seeds without Atheris.
 
 ## Notes
 
